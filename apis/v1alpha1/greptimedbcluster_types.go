@@ -433,33 +433,35 @@ func (in *FrontendSpec) GetAuditLog() *AuditLogSpec {
 	return nil
 }
 
-// DrainPolicy defines how leader regions are placed when draining a datanode.
-type DrainPolicy string
+// RollingUpdatePolicy defines how leader regions are placed when migrating
+// them off a datanode.
+type RollingUpdatePolicy string
 
 const (
-	// DrainPolicyScatter lets metasrv scatter the drained regions to any
-	// available datanode. This is the default policy.
-	DrainPolicyScatter DrainPolicy = "Scatter"
+	// RollingUpdatePolicyScatter lets metasrv scatter the migrated regions to
+	// any available datanode. This is the default policy.
+	RollingUpdatePolicyScatter RollingUpdatePolicy = "scatter"
 
-	// DrainPolicyRotate pins the drained regions to the temp datanode group so
-	// they can be rotated across nodes during a rolling upgrade.
-	DrainPolicyRotate DrainPolicy = "Rotate"
+	// RollingUpdatePolicyRotate pins the migrated regions to the temp datanode
+	// group so they can be rotated across nodes during a rolling upgrade.
+	RollingUpdatePolicyRotate RollingUpdatePolicy = "rotate"
 )
 
-// DatanodeDrainSpec configures datanode draining.
-type DatanodeDrainSpec struct {
-	// Enabled indicates whether to drain a datanode before it is removed by a
-	// scale-down or before its pod is restarted by a rolling update. It requires
-	// GreptimeDB >= v1.4.0 and is disabled by default.
+// DatanodeRollingUpdateSpec configures leader region migration off a datanode
+// during a rolling update.
+type DatanodeRollingUpdateSpec struct {
+	// Enabled indicates whether to migrate leader regions off a datanode before
+	// it is removed by a scale-down or before its pod is restarted by a rolling
+	// update. It requires GreptimeDB >= v1.4.0 and is disabled by default.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
-	// Policy defines how leader regions are placed when draining. Scatter (default)
-	// lets metasrv scatter regions to any available node; Rotate pins regions to
-	// the temp datanode group for a rolling upgrade.
-	// +kubebuilder:validation:Enum=Scatter;Rotate
+	// Policy defines how leader regions are placed when migrating. Scatter
+	// (default) lets metasrv scatter regions to any available node; Rotate pins
+	// regions to the temp datanode group for a rolling upgrade.
+	// +kubebuilder:validation:Enum=scatter;rotate
 	// +optional
-	Policy DrainPolicy `json:"policy,omitempty"`
+	Policy RollingUpdatePolicy `json:"policy,omitempty"`
 
 	// TempGroup configures the temporary datanode group used by the Rotate policy.
 	// When set, the operator creates and manages the temp group automatically and
@@ -469,7 +471,7 @@ type DatanodeDrainSpec struct {
 }
 
 // TempDatanodeGroupSpec configures the temporary datanode group used by the
-// Rotate drain policy.
+// Rotate rolling update policy.
 type TempDatanodeGroupSpec struct {
 	// Replicas is the number of temporary datanodes. Defaults to 1.
 	// +kubebuilder:validation:Minimum=1
@@ -501,17 +503,19 @@ type DatanodeSpec struct {
 	// +optional
 	Storage *DatanodeStorageSpec `json:"storage,omitempty"`
 
-	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy.
+	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
+	// We always use the `RollingUpdate` strategy.
 	// +optional
-	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
+	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
 
 	// StartNodeID is the start node id of the datanode.
 	// +optional
 	StartNodeID *int32 `json:"startNodeID,omitempty"`
 
-	// Drain configures datanode draining.
+	// RollingUpdate configures leader region migration off the datanode before
+	// scale-down or rolling update.
 	// +optional
-	Drain *DatanodeDrainSpec `json:"drain,omitempty"`
+	RollingUpdate *DatanodeRollingUpdateSpec `json:"rollingUpdate,omitempty"`
 }
 
 var _ RoleSpec = &DatanodeSpec{}
@@ -577,19 +581,19 @@ func (in *DatanodeSpec) GetStartNodeID() *int32 {
 	return nil
 }
 
-// IsEnableDrain returns whether to drain the datanode before scale-down or
-// rolling update.
-func (in *DatanodeSpec) IsEnableDrain() bool {
-	return in != nil && in.Drain != nil && in.Drain.Enabled
+// IsEnableRollingUpdate returns whether to migrate leader regions off the
+// datanode before scale-down or rolling update.
+func (in *DatanodeSpec) IsEnableRollingUpdate() bool {
+	return in != nil && in.RollingUpdate != nil && in.RollingUpdate.Enabled
 }
 
-// GetDrainPolicy returns the drain policy of the datanode. It defaults to
-// DrainPolicyScatter.
-func (in *DatanodeSpec) GetDrainPolicy() DrainPolicy {
-	if in != nil && in.Drain != nil && in.Drain.Policy != "" {
-		return in.Drain.Policy
+// GetRollingUpdatePolicy returns the rolling update policy of the datanode.
+// It defaults to RollingUpdatePolicyScatter.
+func (in *DatanodeSpec) GetRollingUpdatePolicy() RollingUpdatePolicy {
+	if in != nil && in.RollingUpdate != nil && in.RollingUpdate.Policy != "" {
+		return in.RollingUpdate.Policy
 	}
-	return DrainPolicyScatter
+	return RollingUpdatePolicyScatter
 }
 
 // FlownodeSpec is the specification for flownode component.
@@ -1113,6 +1117,11 @@ type DatanodeDrainStatus struct {
 type RollingUpgradePhase string
 
 const (
+	// RollingUpgradePhasePrepareTemp means the operator is waiting for the
+	// auto-generated temp datanode group to become ready before starting the
+	// first drain.
+	RollingUpgradePhasePrepareTemp RollingUpgradePhase = "PrepareTemp"
+
 	// RollingUpgradePhaseDrain means the current datanode's leader regions are
 	// being migrated to the next node.
 	RollingUpgradePhaseDrain RollingUpgradePhase = "Drain"

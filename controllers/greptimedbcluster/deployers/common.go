@@ -281,7 +281,8 @@ func (c *CommonBuilder) env(kind v1alpha1.RoleKind) []corev1.EnvVar {
 			Name: deployer.EnvPodIP,
 			ValueFrom: &corev1.EnvVarSource{
 				FieldRef: &corev1.ObjectFieldSelector{
-					FieldPath: "status.podIP",
+					APIVersion: "v1",
+					FieldPath:  "status.podIP",
 				},
 			},
 		},
@@ -289,7 +290,8 @@ func (c *CommonBuilder) env(kind v1alpha1.RoleKind) []corev1.EnvVar {
 			Name: deployer.EnvPodName,
 			ValueFrom: &corev1.EnvVarSource{
 				FieldRef: &corev1.ObjectFieldSelector{
-					FieldPath: "metadata.name",
+					APIVersion: "v1",
+					FieldPath:  "metadata.name",
 				},
 			},
 		},
@@ -297,7 +299,8 @@ func (c *CommonBuilder) env(kind v1alpha1.RoleKind) []corev1.EnvVar {
 			Name: deployer.EnvPodNamespace,
 			ValueFrom: &corev1.EnvVarSource{
 				FieldRef: &corev1.ObjectFieldSelector{
-					FieldPath: "metadata.namespace",
+					APIVersion: "v1",
+					FieldPath:  "metadata.namespace",
 				},
 			},
 		},

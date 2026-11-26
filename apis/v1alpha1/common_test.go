@@ -63,22 +63,22 @@ func TestServiceSpecGetPorts(t *testing.T) {
 	}
 }
 
-func TestDatanodeSpecIsEnableDrain(t *testing.T) {
+func TestDatanodeSpecIsEnableRollingUpdate(t *testing.T) {
 	tests := []struct {
 		name string
 		spec *DatanodeSpec
 		want bool
 	}{
 		{name: "nil spec", spec: nil, want: false},
-		{name: "nil drain", spec: &DatanodeSpec{}, want: false},
-		{name: "explicit false", spec: &DatanodeSpec{Drain: &DatanodeDrainSpec{Enabled: false}}, want: false},
-		{name: "explicit true", spec: &DatanodeSpec{Drain: &DatanodeDrainSpec{Enabled: true}}, want: true},
+		{name: "nil rolling update", spec: &DatanodeSpec{}, want: false},
+		{name: "explicit false", spec: &DatanodeSpec{RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: false}}, want: false},
+		{name: "explicit true", spec: &DatanodeSpec{RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true}}, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.spec.IsEnableDrain(); got != tt.want {
-				t.Fatalf("IsEnableDrain() = %v, want %v", got, tt.want)
+			if got := tt.spec.IsEnableRollingUpdate(); got != tt.want {
+				t.Fatalf("IsEnableRollingUpdate() = %v, want %v", got, tt.want)
 			}
 		})
 	}

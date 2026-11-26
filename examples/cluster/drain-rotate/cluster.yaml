@@ -5,7 +5,7 @@ metadata:
 spec:
   base:
     main:
-      # Datanode draining requires GreptimeDB >= v1.4.0.
+      # Datanode region migration requires GreptimeDB >= v1.4.0.
       image: greptime/greptimedb:latest
   frontend:
     replicas: 1
@@ -17,11 +17,11 @@ spec:
           - "etcd.etcd-cluster.svc.cluster.local:2379"
   datanode:
     replicas: 3
-    drain:
+    rollingUpdate:
       enabled: true
-      # Rotate drains one datanode at a time into a temporary datanode group and
-      # rotates the regions across the nodes (N+1 rounds) during a rolling upgrade.
-      policy: Rotate
+      # Rotate migrates one datanode at a time into a temporary datanode group
+      # and rotates the regions across the nodes (N+1 rounds) during a rolling upgrade.
+      policy: rotate
       tempGroup:
         # The operator creates this temporary datanode group automatically; there
         # is no need to list it in datanodeGroups.

@@ -136,22 +136,110 @@ func TestApplyScaleUpReFetchesTypedStatefulSet(t *testing.T) {
 	}
 }
 
-func TestAutoTempGroupSpec(t *testing.T) {
-	withRotate := &v1alpha1.GreptimeDBCluster{
+// Regression test for the Rotate rolling upgrade: while waiting for the current
+// pod to restart with the new revision, Apply must still patch the StatefulSet
+// so the rolling update partition is lowered. Otherwise the partition never
+// moves and the pod never restarts.
+func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
 				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
-				Drain: &v1alpha1.DatanodeDrainSpec{
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.DrainPolicyRotate,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{Replicas: ptr.To(int32(1))},
 				},
 			},
 		},
 	}
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 2,
+		Phase:   v1alpha1.RollingUpgradePhaseUpgrade,
+	}
+
+	oldSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: `{"replicas":3,"partition":3}`},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptr.To(int32(3)),
+			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
+				Type: appsv1.RollingUpdateStatefulSetStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
+					Partition: ptr.To(int32(3)),
+				},
+			},
+		},
+	}
+
+	newSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: `{"replicas":3,"partition":2}`},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptr.To(int32(3)),
+			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
+				Type: appsv1.RollingUpdateStatefulSetStrategyType,
+				RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
+					Partition: ptr.To(int32(2)),
+				},
+			},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, oldSts).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	err := d.Apply(context.Background(), cluster, []client.Object{newSts})
+	if !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
+	}
+
+	got := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(newSts), got); err != nil {
+		t.Fatalf("get statefulset: %v", err)
+	}
+	if got.Spec.UpdateStrategy.RollingUpdate == nil || got.Spec.UpdateStrategy.RollingUpdate.Partition == nil || *got.Spec.UpdateStrategy.RollingUpdate.Partition != 2 {
+		t.Fatalf("statefulset partition = %v, want 2", got.Spec.UpdateStrategy.RollingUpdate)
+	}
+}
+
+func TestAutoTempGroupSpec(t *testing.T) {
+	withRotate := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{Replicas: ptr.To(int32(1))},
+				},
+			},
+		},
+	}
+	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 2,
+		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+	}
+
 	withScatter := &v1alpha1.GreptimeDBCluster{
 		Spec: v1alpha1.GreptimeDBClusterSpec{
-			Datanode: &v1alpha1.DatanodeSpec{Drain: &v1alpha1.DatanodeDrainSpec{Enabled: true}},
+			Datanode: &v1alpha1.DatanodeSpec{RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true}},
 		},
 	}
 
@@ -169,6 +257,13 @@ func TestAutoTempGroupSpec(t *testing.T) {
 	if got := autoTempGroupSpec(withScatter); got != nil {
 		t.Fatalf("autoTempGroupSpec(scatter) = %v, want nil", got)
 	}
+
+	// Rotate without an in-progress rolling upgrade should not generate the temp
+	// group; it is created on demand and deleted after completion.
+	withRotate.Status.Datanode.RollingUpgrade = nil
+	if got := autoTempGroupSpec(withRotate); got != nil {
+		t.Fatalf("autoTempGroupSpec(rotate, no rolling upgrade) = %v, want nil", got)
+	}
 }
 
 func TestRollingUpgradePartition(t *testing.T) {
@@ -178,6 +273,7 @@ func TestRollingUpgradePartition(t *testing.T) {
 		want *int32
 	}{
 		{name: "no rotation", ru: nil, want: nil},
+		{name: "prepare temp ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}, want: ptr.To(int32(3))},
 		{name: "drain highest ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(3))},
 		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseUpgrade}, want: ptr.To(int32(2))},
 		{name: "drain ordinal 0", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 0, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(1))},

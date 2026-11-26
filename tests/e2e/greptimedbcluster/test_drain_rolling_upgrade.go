@@ -24,6 +24,7 @@ import (
 	. "github.com/onsi/gomega"
 
 	appsv1 "k8s.io/api/apps/v1"
+	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	greptimev1alpha1 "github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
@@ -90,13 +91,16 @@ func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string
 	Expect(err).NotTo(HaveOccurred(), "failed to run sql test")
 
 	By("Trigger a rolling update by changing the pod template annotation")
-	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
-	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
-	if testCluster.Spec.Datanode.Template == nil {
-		testCluster.Spec.Datanode.Template = &greptimev1alpha1.PodTemplateSpec{}
-	}
-	testCluster.Spec.Datanode.Template.Annotations = map[string]string{"e2e.greptime.io/rolling": "v2"}
-	err = h.Update(ctx, testCluster)
+	err = retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			return err
+		}
+		if testCluster.Spec.Datanode.Template == nil {
+			testCluster.Spec.Datanode.Template = &greptimev1alpha1.PodTemplateSpec{}
+		}
+		testCluster.Spec.Datanode.Template.Annotations = map[string]string{"e2e.greptime.io/rolling": "v2"}
+		return h.Update(ctx, testCluster)
+	})
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster")
 
 	By("Wait for the rolling upgrade to complete")
@@ -133,14 +137,14 @@ func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string
 	}, helper.DefaultTimeout, time.Second).Should(HaveOccurred())
 }
 
-// TestDrainScatterRollingUpgrade tests the Scatter drain policy (Plan A) during a
-// rolling upgrade.
+// TestDrainScatterRollingUpgrade tests the Scatter drain policy during a rolling
+// upgrade.
 func TestDrainScatterRollingUpgrade(ctx context.Context, h *helper.Helper) {
 	runDrainRollingUpgrade(ctx, h, "./testdata/resources/cluster/drain-scatter-roll/cluster.yaml", false)
 }
 
-// TestDrainRotateRollingUpgrade tests the Rotate drain policy (Plan C) during a
-// rolling upgrade.
+// TestDrainRotateRollingUpgrade tests the Rotate drain policy during a rolling
+// upgrade.
 func TestDrainRotateRollingUpgrade(ctx context.Context, h *helper.Helper) {
 	runDrainRollingUpgrade(ctx, h, "./testdata/resources/cluster/drain-rotate-roll/cluster.yaml", true)
 }

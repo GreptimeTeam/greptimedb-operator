@@ -45,7 +45,7 @@ spec:
       persistentWithData: false
     tracing: {}
     replicas: 3
-    rollingUpdate:
+    statefulSetRollingUpdate:
       maxUnavailable: 1
       partition: 0
     rpcPort: 4001
@@ -96,7 +96,7 @@ spec:
       persistentWithData: false
     tracing: {}
     replicas: 3
-    rollingUpdate:
+    statefulSetRollingUpdate:
       maxUnavailable: 1
       partition: 0
     rpcPort: 4001

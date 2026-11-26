@@ -20,9 +20,9 @@ spec:
         storeKeyPrefix: "e2e-cluster-drain-rotate-roll"
   datanode:
     replicas: 3
-    drain:
+    rollingUpdate:
       enabled: true
-      policy: Rotate
+      policy: rotate
       tempGroup:
         replicas: 1
     storage:

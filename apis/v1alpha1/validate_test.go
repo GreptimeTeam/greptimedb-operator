@@ -93,7 +93,7 @@ func expectError(name string) bool {
 	return strings.Contains(name, "error")
 }
 
-func TestDatanodeDrainRequiresObjectStorage(t *testing.T) {
+func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 	newCluster := func(datanode *DatanodeSpec, objectStorage *ObjectStorageProviderSpec) *GreptimeDBCluster {
 		return &GreptimeDBCluster{
 			Spec: GreptimeDBClusterSpec{
@@ -109,7 +109,7 @@ func TestDatanodeDrainRequiresObjectStorage(t *testing.T) {
 	t.Run("single datanode without object storage", func(t *testing.T) {
 		cluster := newCluster(&DatanodeSpec{
 			ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-			Drain:         &DatanodeDrainSpec{Enabled: true},
+			RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
 		}, nil)
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
@@ -119,7 +119,7 @@ func TestDatanodeDrainRequiresObjectStorage(t *testing.T) {
 	t.Run("single datanode with object storage", func(t *testing.T) {
 		cluster := newCluster(&DatanodeSpec{
 			ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-			Drain:         &DatanodeDrainSpec{Enabled: true},
+			RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
 		}, objectStorage)
 		if err := cluster.Validate(); err != nil {
 			t.Fatalf("expected no error, got %v", err)
@@ -132,7 +132,7 @@ func TestDatanodeDrainRequiresObjectStorage(t *testing.T) {
 			{
 				Name:          "read",
 				ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-				Drain:         &DatanodeDrainSpec{Enabled: true},
+				RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
 			},
 		}
 		if err := cluster.Validate(); err == nil {
@@ -140,7 +140,7 @@ func TestDatanodeDrainRequiresObjectStorage(t *testing.T) {
 		}
 	})
 
-	t.Run("drain disabled without object storage is allowed", func(t *testing.T) {
+	t.Run("rolling update disabled without object storage is allowed", func(t *testing.T) {
 		cluster := newCluster(&DatanodeSpec{
 			ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
 		}, nil)
@@ -150,7 +150,7 @@ func TestDatanodeDrainRequiresObjectStorage(t *testing.T) {
 	})
 }
 
-func TestDatanodeDrainPolicyRotate(t *testing.T) {
+func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 	objectStorage := &ObjectStorageProviderSpec{
 		S3: &S3Storage{Bucket: "bucket", Region: "region", Root: "/"},
 	}
@@ -161,9 +161,9 @@ func TestDatanodeDrainPolicyRotate(t *testing.T) {
 				ObjectStorageProvider: objectStorage,
 				Datanode: &DatanodeSpec{
 					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-					Drain: &DatanodeDrainSpec{
+					RollingUpdate: &DatanodeRollingUpdateSpec{
 						Enabled:   true,
-						Policy:    DrainPolicyRotate,
+						Policy:    RollingUpdatePolicyRotate,
 						TempGroup: &TempDatanodeGroupSpec{Replicas: ptr.To(int32(1))},
 					},
 				},
@@ -179,15 +179,15 @@ func TestDatanodeDrainPolicyRotate(t *testing.T) {
 
 	t.Run("rotate without temp group", func(t *testing.T) {
 		cluster := base()
-		cluster.Spec.Datanode.Drain.TempGroup = nil
+		cluster.Spec.Datanode.RollingUpdate.TempGroup = nil
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
 		}
 	})
 
-	t.Run("rotate without enableDrain", func(t *testing.T) {
+	t.Run("rotate without enabling rolling update", func(t *testing.T) {
 		cluster := base()
-		cluster.Spec.Datanode.Drain.Enabled = false
+		cluster.Spec.Datanode.RollingUpdate.Enabled = false
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
 		}

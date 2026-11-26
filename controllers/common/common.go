@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -320,7 +321,15 @@ func AuditLogsPipelineName(namespace, name string) string {
 	return strings.Join([]string{namespace, name, "audit-logs"}, "-")
 }
 
+// GetMetaHTTPServiceURL returns the base URL of the metasrv HTTP service. When
+// the operator runs out-of-cluster (e.g. `make run` for local development), the
+// in-cluster service DNS name is not resolvable; set
+// GREPTIMEDB_META_HTTP_SERVICE_URL (e.g. http://localhost:4000 with a
+// port-forward to the meta service) to override it.
 func GetMetaHTTPServiceURL(cluster *v1alpha1.GreptimeDBCluster) string {
+	if url := os.Getenv("GREPTIMEDB_META_HTTP_SERVICE_URL"); url != "" {
+		return url
+	}
 	return fmt.Sprintf("http://%s.%s:%d", ResourceName(cluster.GetName(), v1alpha1.MetaRoleKind), cluster.GetNamespace(), cluster.Spec.Meta.HTTPPort)
 }
 

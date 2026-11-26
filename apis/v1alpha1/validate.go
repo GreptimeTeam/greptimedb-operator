@@ -159,8 +159,8 @@ func (in *GreptimeDBCluster) validateDatanodeGroups() error {
 			return fmt.Errorf("the datanode group name must be specified")
 		}
 
-		if datanode.IsEnableDrain() && !in.hasObjectStorage() {
-			return fmt.Errorf("datanode group %q: drain.enabled requires object storage (spec.objectStorage) to migrate regions", datanode.GetName())
+		if datanode.IsEnableRollingUpdate() && !in.hasObjectStorage() {
+			return fmt.Errorf("datanode group %q: rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions", datanode.GetName())
 		}
 
 		if err := validateTomlConfig(datanode.GetConfig()); err != nil {
@@ -204,19 +204,19 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 		}
 	}
 
-	if in.GetDatanode().IsEnableDrain() && !in.hasObjectStorage() {
-		return fmt.Errorf("datanode.drain.enabled requires object storage (spec.objectStorage) to migrate regions")
+	if in.GetDatanode().IsEnableRollingUpdate() && !in.hasObjectStorage() {
+		return fmt.Errorf("datanode.rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions")
 	}
 
-	if in.GetDatanode().GetDrainPolicy() == DrainPolicyRotate {
-		if !in.GetDatanode().IsEnableDrain() {
-			return fmt.Errorf("datanode.drain.policy Rotate requires drain.enabled to be true")
+	if in.GetDatanode().GetRollingUpdatePolicy() == RollingUpdatePolicyRotate {
+		if !in.GetDatanode().IsEnableRollingUpdate() {
+			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.enabled to be true")
 		}
 		if !in.hasObjectStorage() {
-			return fmt.Errorf("datanode.drain.policy Rotate requires object storage (spec.objectStorage) to migrate regions")
+			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires object storage (spec.objectStorage) to migrate regions")
 		}
-		if in.GetDatanode().Drain == nil || in.GetDatanode().Drain.TempGroup == nil {
-			return fmt.Errorf("datanode.drain.policy Rotate requires drain.tempGroup to be configured")
+		if in.GetDatanode().RollingUpdate == nil || in.GetDatanode().RollingUpdate.TempGroup == nil {
+			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.tempGroup to be configured")
 		}
 	}
 
@@ -227,8 +227,8 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 }
 
 // hasObjectStorage reports whether the cluster is configured with an object
-// storage provider (S3/OSS/GCS/AZBlob). Region migration, and therefore datanode
-// drain, requires object storage so the target datanode can access region data.
+// storage provider (S3/OSS/GCS/AZBlob). Region migration requires object storage
+// so the target datanode can access region data.
 func (in *GreptimeDBCluster) hasObjectStorage() bool {
 	osp := in.GetObjectStorageProvider()
 	return osp != nil && osp.getSetObjectStorageCount() > 0

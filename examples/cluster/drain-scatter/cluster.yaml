@@ -5,7 +5,7 @@ metadata:
 spec:
   base:
     main:
-      # Datanode draining requires GreptimeDB >= v1.4.0.
+      # Datanode region migration requires GreptimeDB >= v1.4.0.
       image: greptime/greptimedb:latest
   frontend:
     replicas: 1
@@ -17,9 +17,9 @@ spec:
           - "etcd.etcd-cluster.svc.cluster.local:2379"
   datanode:
     replicas: 3
-    drain:
+    rollingUpdate:
       enabled: true
-      # policy defaults to Scatter: metasrv scatters the drained leader regions
+      # policy defaults to Scatter: metasrv scatters the migrated leader regions
       # to any available datanode before a pod is restarted or removed.
   objectStorage:
     s3:

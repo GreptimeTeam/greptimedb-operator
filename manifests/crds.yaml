@@ -3378,23 +3378,6 @@ spec:
                 properties:
                   config:
                     type: string
-                  drain:
-                    properties:
-                      enabled:
-                        type: boolean
-                      policy:
-                        enum:
-                        - Scatter
-                        - Rotate
-                        type: string
-                      tempGroup:
-                        properties:
-                          replicas:
-                            format: int32
-                            minimum: 1
-                            type: integer
-                        type: object
-                    type: object
                   httpPort:
                     format: int32
                     maximum: 65535
@@ -3440,14 +3423,20 @@ spec:
                     type: integer
                   rollingUpdate:
                     properties:
-                      maxUnavailable:
-                        anyOf:
-                        - type: integer
-                        - type: string
-                        x-kubernetes-int-or-string: true
-                      partition:
-                        format: int32
-                        type: integer
+                      enabled:
+                        type: boolean
+                      policy:
+                        enum:
+                        - scatter
+                        - rotate
+                        type: string
+                      tempGroup:
+                        properties:
+                          replicas:
+                            format: int32
+                            minimum: 1
+                            type: integer
+                        type: object
                     type: object
                   rpcPort:
                     format: int32
@@ -3457,6 +3446,17 @@ spec:
                   startNodeID:
                     format: int32
                     type: integer
+                  statefulSetRollingUpdate:
+                    properties:
+                      maxUnavailable:
+                        anyOf:
+                        - type: integer
+                        - type: string
+                        x-kubernetes-int-or-string: true
+                      partition:
+                        format: int32
+                        type: integer
+                    type: object
                   storage:
                     properties:
                       dataHome:
@@ -6833,23 +6833,6 @@ spec:
                   properties:
                     config:
                       type: string
-                    drain:
-                      properties:
-                        enabled:
-                          type: boolean
-                        policy:
-                          enum:
-                          - Scatter
-                          - Rotate
-                          type: string
-                        tempGroup:
-                          properties:
-                            replicas:
-                              format: int32
-                              minimum: 1
-                              type: integer
-                          type: object
-                      type: object
                     httpPort:
                       format: int32
                       maximum: 65535
@@ -6895,14 +6878,20 @@ spec:
                       type: integer
                     rollingUpdate:
                       properties:
-                        maxUnavailable:
-                          anyOf:
-                          - type: integer
-                          - type: string
-                          x-kubernetes-int-or-string: true
-                        partition:
-                          format: int32
-                          type: integer
+                        enabled:
+                          type: boolean
+                        policy:
+                          enum:
+                          - scatter
+                          - rotate
+                          type: string
+                        tempGroup:
+                          properties:
+                            replicas:
+                              format: int32
+                              minimum: 1
+                              type: integer
+                          type: object
                       type: object
                     rpcPort:
                       format: int32
@@ -6912,6 +6901,17 @@ spec:
                     startNodeID:
                       format: int32
                       type: integer
+                    statefulSetRollingUpdate:
+                      properties:
+                        maxUnavailable:
+                          anyOf:
+                          - type: integer
+                          - type: string
+                          x-kubernetes-int-or-string: true
+                        partition:
+                          format: int32
+                          type: integer
+                      type: object
                     storage:
                       properties:
                         dataHome:

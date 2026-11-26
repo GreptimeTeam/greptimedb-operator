@@ -53,8 +53,8 @@ MYSQL_DATABASE=metasrv
 RUSTFS_NAMESPACE=rustfs
 # The access key and secret key are both the rustfs console credentials and the
 # S3 ak/sk (also the root account).
-RUSTFS_ACCESS_KEY=i64B5YSzqNtytZhaTfNf
-RUSTFS_SECRET_KEY=yEz2hebkc1rvhx8RK6XAXQk2JW1vBCpGjLHSs7ki
+RUSTFS_ACCESS_KEY=admin
+RUSTFS_SECRET_KEY=admin
 RUSTFS_BUCKET=greptimedb-bucket
 RUSTFS_REGION=ap-southeast-1
 S3_CREDENTIALS_SECRET=s3-credentials
@@ -65,7 +65,7 @@ DEFAULT_TIMEOUT=300s
 # We always use the latest released greptimedb image for testing.
 # GREPTIMEDB_IMAGE=greptime/greptimedb:latest
 # The greptimedb dev image that supports datanode draining (>= v1.4.0).
-GREPTIMEDB_IMAGE=greptime/greptimedb-dev:dev-20261118-1794989414-63d369e9
+GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-nightly-20261123
 
 # We always use the latest released vector image for testing.
 VECTOR_IMAGE=timberio/vector:0.49.0-debian
