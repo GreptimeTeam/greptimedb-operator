@@ -153,7 +153,7 @@ func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
 				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
 					Enabled:   true,
 					Policy:    v1alpha1.RollingUpdatePolicyRotate,
-					TempGroup: &v1alpha1.TempDatanodeGroupSpec{Replicas: ptr.To(int32(1))},
+					TempGroup: &v1alpha1.PodTemplateSpec{},
 				},
 			},
 		},
@@ -227,7 +227,7 @@ func TestAutoTempGroupSpec(t *testing.T) {
 				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
 					Enabled:   true,
 					Policy:    v1alpha1.RollingUpdatePolicyRotate,
-					TempGroup: &v1alpha1.TempDatanodeGroupSpec{Replicas: ptr.To(int32(1))},
+					TempGroup: &v1alpha1.PodTemplateSpec{},
 				},
 			},
 		},
@@ -263,6 +263,55 @@ func TestAutoTempGroupSpec(t *testing.T) {
 	withRotate.Status.Datanode.RollingUpgrade = nil
 	if got := autoTempGroupSpec(withRotate); got != nil {
 		t.Fatalf("autoTempGroupSpec(rotate, no rolling upgrade) = %v, want nil", got)
+	}
+}
+
+func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{
+					Replicas: ptr.To(int32(3)),
+					Template: &v1alpha1.PodTemplateSpec{
+						MainContainer: &v1alpha1.MainContainerSpec{
+							Image: "greptime/greptimedb:formal",
+						},
+						Annotations: map[string]string{"app": "datanode", "keep": "yes"},
+					},
+				},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled: true,
+					Policy:  v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.PodTemplateSpec{
+						MainContainer: &v1alpha1.MainContainerSpec{
+							Image: "greptime/greptimedb:temp",
+						},
+						Annotations: map[string]string{"app": "temp"},
+					},
+				},
+			},
+		},
+	}
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 2,
+		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+	}
+
+	temp := autoTempGroupSpec(cluster)
+	if temp == nil {
+		t.Fatal("autoTempGroupSpec() = nil, want temp group")
+	}
+	if temp.Template == nil || temp.Template.MainContainer == nil {
+		t.Fatal("temp group template is nil")
+	}
+	if temp.Template.MainContainer.Image != "greptime/greptimedb:temp" {
+		t.Fatalf("temp group main image = %q, want temp image", temp.Template.MainContainer.Image)
+	}
+	if temp.Template.Annotations["app"] != "temp" {
+		t.Fatalf("temp group annotation app = %q, want temp", temp.Template.Annotations["app"])
+	}
+	if temp.Template.Annotations["keep"] != "yes" {
+		t.Fatalf("temp group annotation keep = %q, want yes (inherited from formal template)", temp.Template.Annotations["keep"])
 	}
 }
 

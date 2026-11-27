@@ -203,7 +203,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
 | `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. |  | Enum: [scatter rotate] <br /> |
-| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />When set, the operator creates and manages the temp group automatically and<br />there is no need to add it to datanodeGroups. |  |  |
+| `tempGroup` _[PodTemplateSpec](#podtemplatespec)_ | TempGroup is the pod template for the temporary datanode group used by the<br />Rotate policy. When set, the operator creates and manages the temp group<br />automatically and there is no need to add it to datanodeGroups. The temp<br />group always runs a single replica. If not set, the formal datanode's<br />template is reused. |  |  |
 
 
 #### DatanodeRollingUpgrade
@@ -989,6 +989,7 @@ PodTemplateSpec defines the template for a pod of cluster.
 
 _Appears in:_
 - [ComponentSpec](#componentspec)
+- [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
 - [FrontendSpec](#frontendspec)
@@ -1257,23 +1258,6 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `secretName` _string_ | SecretName is the name of the secret that contains the TLS certificates.<br />The secret must be in the same namespace with the greptime resource.<br />The secret must contain keys named `tls.crt` and `tls.key`. |  |  |
-
-
-#### TempDatanodeGroupSpec
-
-
-
-TempDatanodeGroupSpec configures the temporary datanode group used by the
-Rotate rolling update policy.
-
-
-
-_Appears in:_
-- [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `replicas` _integer_ | Replicas is the number of temporary datanodes. Defaults to 1. |  | Minimum: 1 <br /> |
 
 
 #### TracingSpec

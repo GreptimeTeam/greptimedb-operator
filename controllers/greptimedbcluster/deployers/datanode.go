@@ -23,6 +23,7 @@ import (
 	"sort"
 	"sync"
 
+	"dario.cat/mergo"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -1065,14 +1066,24 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 
 	spec := dn.DeepCopy()
 	spec.Name = "temp"
-	spec.Replicas = dn.RollingUpdate.TempGroup.Replicas
-	if spec.Replicas == nil {
-		spec.Replicas = ptr.To(int32(1))
-	}
+	// The temp group always runs a single replica.
+	spec.Replicas = ptr.To(int32(1))
 	// The temp group does not migrate its own regions and uses the group ID for
 	// its node ID.
 	spec.RollingUpdate = nil
 	spec.StartNodeID = nil
+
+	if tempTemplate := dn.RollingUpdate.TempGroup; tempTemplate != nil {
+		if spec.Template == nil {
+			spec.Template = &v1alpha1.PodTemplateSpec{}
+		}
+		if spec.Template.MainContainer == nil {
+			spec.Template.MainContainer = &v1alpha1.MainContainerSpec{}
+		}
+		// Merge the temp group template over the formal datanode template so only
+		// the fields to override (e.g. image, resources, annotations) need to be set.
+		_ = mergo.Merge(spec.Template, tempTemplate, mergo.WithOverride)
+	}
 	return spec
 }
 

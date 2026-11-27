@@ -23,8 +23,7 @@ spec:
     rollingUpdate:
       enabled: true
       policy: rotate
-      tempGroup:
-        replicas: 1
+      tempGroup: {}
     storage:
       fs:
         storageRetainPolicy: Delete

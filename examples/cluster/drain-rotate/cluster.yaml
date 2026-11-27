@@ -24,8 +24,10 @@ spec:
       policy: rotate
       tempGroup:
         # The operator creates this temporary datanode group automatically; there
-        # is no need to list it in datanodeGroups.
-        replicas: 1
+        # is no need to list it in datanodeGroups. It always runs a single
+        # replica. Optionally override the pod template:
+        # main:
+        #   image: greptime/greptimedb:latest
   objectStorage:
     s3:
       bucket: "greptimedb"
