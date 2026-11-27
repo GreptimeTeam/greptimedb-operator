@@ -202,7 +202,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
-| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. |  | Enum: [scatter rotate] <br /> |
+| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. Rotate deletes<br />the temp group after draining its leaders, so cleaning up the temp group's<br />follower replicas requires meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
 | `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. This is required when policy is rotate; its pod template defaults<br />to the formal datanode's template and can be overridden per-field. |  |  |
 
 

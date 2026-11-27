@@ -519,14 +519,6 @@ func (d *DatanodeDeployer) ensureRollingUpgradeDrain(ctx context.Context, cluste
 		return nil
 	}
 
-	// Rolling-update drain (both Scatter and Rotate) is gated on region failover:
-	// a drained node keeps its follower replicas, and the Rotate teardown deletes
-	// the temp group that holds followers, so metasrv must be able to clean them
-	// up via region failover.
-	if !cluster.GetMeta().IsEnableRegionFailover() {
-		return nil
-	}
-
 	// Continue an in-progress rolling upgrade even after the StatefulSet has been
 	// patched (the next pods are not restarted yet), or start a new one on a pod
 	// restart. This gate is policy-independent.

@@ -458,7 +458,9 @@ type DatanodeRollingUpdateSpec struct {
 
 	// Policy defines how leader regions are placed when migrating. Scatter
 	// (default) lets metasrv scatter regions to any available node; Rotate pins
-	// regions to the temp datanode group for a rolling upgrade.
+	// regions to the temp datanode group for a rolling upgrade. Rotate deletes
+	// the temp group after draining its leaders, so cleaning up the temp group's
+	// follower replicas requires meta.enableRegionFailover.
 	// +kubebuilder:validation:Enum=scatter;rotate
 	// +optional
 	Policy RollingUpdatePolicy `json:"policy,omitempty"`
