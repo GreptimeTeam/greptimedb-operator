@@ -680,6 +680,21 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 		return d.persistRollingUpgrade(ctx, cluster, deployer.ErrDrainInProgress)
 	}
 
+	// The temp node reuses a fixed node ID (1<<32 | 0) across rolling upgrades.
+	// A previous rotation drained it before deleting the temp group, which leaves
+	// it unschedulable in metasrv. Reset it so it can be used as a drain target.
+	tempNodeID, err := d.tempDatanodeNodeID(cluster)
+	if err != nil {
+		return err
+	}
+	if err := common.MarkDatanodeSchedulable(common.GetMetaHTTPServiceURL(cluster), tempNodeID); err != nil {
+		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
+			d.markDrainUnsupported(cluster)
+			return nil
+		}
+		return err
+	}
+
 	ru.Phase = v1alpha1.RollingUpgradePhaseDrain
 	return d.rotateDrainFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
 }
