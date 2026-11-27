@@ -23,6 +23,8 @@ import (
 	"testing"
 )
 
+const testProcedureID = "proc-1"
+
 func TestSubmitDatanodeDrain(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -36,7 +38,7 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 			if req.NodeID != 7 {
 				t.Fatalf("node_id = %d, want 7", req.NodeID)
 			}
-			_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: "proc-1"})
+			_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
 		}))
 		defer srv.Close()
 
@@ -44,8 +46,8 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 		if err != nil {
 			t.Fatalf("SubmitDatanodeDrain() error: %v", err)
 		}
-		if id != "proc-1" {
-			t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, "proc-1")
+		if id != testProcedureID {
+			t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
 		}
 	})
 
@@ -78,14 +80,14 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 
 func TestProcedureStatus(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.URL.Query().Get("procedure_id") != "proc-1" {
+		if r.URL.Query().Get("procedure_id") != testProcedureID {
 			t.Fatalf("unexpected procedure_id: %s", r.URL.Query().Get("procedure_id"))
 		}
-		_ = json.NewEncoder(w).Encode(procedureStatusResponse{ProcedureID: "proc-1", Status: ProcedureStateDone})
+		_ = json.NewEncoder(w).Encode(procedureStatusResponse{ProcedureID: testProcedureID, Status: ProcedureStateDone})
 	}))
 	defer srv.Close()
 
-	status, procErr, err := ProcedureStatus(context.Background(), srv.URL, "proc-1")
+	status, procErr, err := ProcedureStatus(context.Background(), srv.URL, testProcedureID)
 	if err != nil {
 		t.Fatalf("ProcedureStatus() error: %v", err)
 	}
@@ -120,7 +122,7 @@ func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Error: "not leader"})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: "proc-1"})
+		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
 	}))
 	defer srv.Close()
 
@@ -128,8 +130,8 @@ func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SubmitDatanodeDrain() error: %v", err)
 	}
-	if id != "proc-1" {
-		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, "proc-1")
+	if id != testProcedureID {
+		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
 	}
 	if calls < 3 {
 		t.Fatalf("expected at least 3 attempts, got %d", calls)
