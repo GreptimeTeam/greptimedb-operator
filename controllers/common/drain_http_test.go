@@ -20,6 +20,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -145,5 +146,29 @@ func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
 	}
 	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRunning) {
 		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRunning", err)
+	}
+}
+
+func TestSubmitDatanodeDrainTransportErrorAfterNotLeader(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Error: "not leader"})
+			return
+		}
+		// Simulate a connection reset for every subsequent attempt: the client
+		// gets a transport error instead of an HTTP response.
+		panic(http.ErrAbortHandler)
+	}))
+	defer srv.Close()
+
+	_, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	if err == nil {
+		t.Fatal("SubmitDatanodeDrain() error = nil, want a transport error")
+	}
+	if strings.Contains(err.Error(), "not leader") {
+		t.Fatalf("SubmitDatanodeDrain() returned a stale metasrv error: %v", err)
 	}
 }

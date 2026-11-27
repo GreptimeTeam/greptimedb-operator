@@ -224,10 +224,23 @@ func httpGet(ctx context.Context, requestURL string) (*httpResponse, error) {
 // doHTTP performs a single HTTP request with retries, shared by postJSON and
 // httpGet. Each attempt builds a fresh request so a POST body can be re-read.
 // The response body is fully read and closed before returning.
+//
+// Transient 5xx responses (e.g. the not-leader 500 from an HA metasrv) are
+// retried in place. With 5 attempts the residual not-leader failure rate is
+// (2/3)^5 ~ 13% for meta.replicas=3 and (4/5)^5 ~ 33% for meta.replicas=5,
+// because each attempt is balanced independently across the meta pods. Each
+// residual miss surfaces as a reconcile error + backoff; resolving the leader
+// (or retrying until a request lands on it) would close that gap.
 func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Reader, contentType string) (*httpResponse, error) {
-	var resp httpResponse
+	var (
+		resp           httpResponse
+		lastErrMetasrv bool
+	)
 	err := retry.Do(
 		func() error {
+			resp = httpResponse{} // Reset so a stale body from a previous attempt is never returned.
+			lastErrMetasrv = false
+
 			var body io.Reader
 			if newBody != nil {
 				body = newBody()
@@ -254,6 +267,7 @@ func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Re
 			}
 
 			if isRetryableMetasrvError(resp) {
+				lastErrMetasrv = true
 				return fmt.Errorf("transient metasrv error: status %d", resp.statusCode)
 			}
 			return nil
@@ -262,7 +276,14 @@ func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Re
 		retry.Delay(time.Second),
 		retry.DelayType(retry.FixedDelay),
 	)
-	if err != nil && resp.statusCode == 0 {
+	if err != nil {
+		if lastErrMetasrv {
+			// The last attempt got a real metasrv response; hand it back so the
+			// caller can produce a proper metasrv error from the body/status.
+			return &resp, nil
+		}
+		// The last failure was a transport error (no HTTP response), so there is
+		// nothing useful to inspect.
 		return nil, err
 	}
 	return &resp, nil
