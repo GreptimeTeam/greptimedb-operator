@@ -247,7 +247,7 @@ func TestAutoTempGroupSpec(t *testing.T) {
 	if temp == nil {
 		t.Fatal("autoTempGroupSpec() = nil, want temp group")
 	}
-	if temp.GetName() != "temp" {
+	if temp.GetName() != tempDatanodeGroupName {
 		t.Fatalf("temp group name = %q, want temp", temp.GetName())
 	}
 	if temp.GetReplicas() == nil || *temp.GetReplicas() != 1 {
@@ -286,7 +286,7 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 						MainContainer: &v1alpha1.MainContainerSpec{
 							Image: "greptime/greptimedb:temp",
 						},
-						Annotations: map[string]string{"app": "temp"},
+						Annotations: map[string]string{"app": tempDatanodeGroupName},
 					},
 				},
 			},
@@ -307,7 +307,7 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 	if temp.Template.MainContainer.Image != "greptime/greptimedb:temp" {
 		t.Fatalf("temp group main image = %q, want temp image", temp.Template.MainContainer.Image)
 	}
-	if temp.Template.Annotations["app"] != "temp" {
+	if temp.Template.Annotations["app"] != tempDatanodeGroupName {
 		t.Fatalf("temp group annotation app = %q, want temp", temp.Template.Annotations["app"])
 	}
 	if temp.Template.Annotations["keep"] != "yes" {

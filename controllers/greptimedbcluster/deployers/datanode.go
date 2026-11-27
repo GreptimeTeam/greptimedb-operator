@@ -669,7 +669,7 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts *appsv1.StatefulSet, groupID, startNodeID, replicas int32) error {
 	ru := cluster.Status.Datanode.RollingUpgrade
 
-	tempName := common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, "temp")
+	tempName := common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
 	ready, _, err := d.getStatefulSetStatus(ctx, cluster.Namespace, tempName)
 	if err != nil {
 		return err
@@ -808,7 +808,7 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 // fails, RollingUpgrade is left non-nil and this is never called, so the temp
 // group is kept for debugging and retrying.
 func (d *DatanodeDeployer) deleteTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
-	tempName := common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, "temp")
+	tempName := common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
 
 	for _, obj := range []client.Object{
 		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: cluster.Namespace}},
@@ -1028,6 +1028,9 @@ func (d *DatanodeDeployer) datanodeNodeIDParams(cluster *v1alpha1.GreptimeDBClus
 // so group ID 1 keeps the temp node ID in the high 32 bits and avoids collisions.
 const tempGroupID int32 = 1
 
+// tempDatanodeGroupName is the name of the auto-generated temp datanode group.
+const tempDatanodeGroupName = "temp"
+
 // datanodeSpecForStatefulSet resolves the datanode spec and group ID that a
 // StatefulSet was generated from. The single datanode has group ID -1, the
 // auto-generated temp group has group ID tempGroupID, and each datanode group
@@ -1065,7 +1068,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 	}
 
 	spec := dn.DeepCopy()
-	spec.Name = "temp"
+	spec.Name = tempDatanodeGroupName
 	// The temp group always runs a single replica.
 	spec.Replicas = ptr.To(int32(1))
 	// The temp group does not migrate its own regions and uses the group ID for
