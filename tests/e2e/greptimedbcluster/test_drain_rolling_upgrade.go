@@ -35,8 +35,8 @@ import (
 // runDrainRollingUpgrade creates a cluster with datanode draining enabled, writes
 // a partitioned table, triggers a rolling update by changing the pod template
 // annotation, and verifies the data survives. When verifyTempGroup is true, it
-// also checks that the auto-generated temp group exists and the Rotate rolling
-// upgrade completes.
+// also checks that the auto-generated temp group is created during the Rotate
+// rolling upgrade and deleted after it completes.
 func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string, verifyTempGroup bool) {
 	const (
 		testSQLFile = "./testdata/sql/cluster/drain.sql"
@@ -68,11 +68,11 @@ func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string
 	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
 
 	if verifyTempGroup {
-		By("Check that the temp datanode group is auto-generated")
+		By("Check that the temp datanode group is not created before a rolling upgrade")
 		tempSts := new(appsv1.StatefulSet)
 		tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
-		Expect(err).NotTo(HaveOccurred(), "failed to get the temp datanode statefulset")
+		Expect(err).To(HaveOccurred(), "temp datanode statefulset should not exist before a rolling upgrade")
 	}
 
 	By("Execute distributed SQL test")
@@ -105,11 +105,13 @@ func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string
 
 	By("Wait for the rolling upgrade to complete")
 	Eventually(func() error {
-		clusterPhase, err := h.GetPhase(ctx, testCluster.Namespace, testCluster.Name, new(greptimev1alpha1.GreptimeDBCluster))
-		if err != nil {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
 			return err
 		}
-		if clusterPhase != greptimev1alpha1.PhaseRunning {
+		if testCluster.Status.Datanode.RollingUpgrade != nil {
+			return fmt.Errorf("rolling upgrade is still in progress: %v", testCluster.Status.Datanode.RollingUpgrade)
+		}
+		if testCluster.Status.ClusterPhase != greptimev1alpha1.PhaseRunning {
 			return fmt.Errorf("cluster is not running")
 		}
 		return nil
@@ -120,6 +122,12 @@ func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string
 		err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
 		Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
 		Expect(testCluster.Status.Datanode.RollingUpgrade).To(BeNil(), "rolling upgrade should have completed")
+
+		By("Check that the temp datanode group is deleted after completion")
+		tempSts := new(appsv1.StatefulSet)
+		tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
+		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
+		Expect(err).To(HaveOccurred(), "temp datanode statefulset should be deleted after the rolling upgrade completes")
 	}
 
 	By("Verify the data is still readable and writable after the rolling upgrade")
