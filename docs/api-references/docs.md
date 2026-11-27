@@ -192,7 +192,7 @@ _Appears in:_
 
 
 DatanodeRollingUpdateSpec configures leader region migration off a datanode
-during a rolling update.
+before it is removed by a scale-down or restarted by a rolling update.
 
 
 
@@ -203,7 +203,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
 | `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. |  | Enum: [scatter rotate] <br /> |
-| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />When set, the operator creates and manages the temp group automatically and<br />there is no need to add it to datanodeGroups. The temp group always runs a<br />single replica. If not set, the formal datanode's template is reused. |  |  |
+| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. This is required when policy is rotate; its pod template defaults<br />to the formal datanode's template and can be overridden per-field. |  |  |
 
 
 #### DatanodeRollingUpgrade
@@ -245,7 +245,7 @@ _Appears in:_
 | `rpcPort` _integer_ | RPCPort is the gRPC port of the datanode. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `httpPort` _integer_ | HTTPPort is the HTTP port of the datanode. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `storage` _[DatanodeStorageSpec](#datanodestoragespec)_ | Storage is the default file storage of the datanode. For example, WAL, cache, index etc. |  |  |
-| `statefulSetRollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | StatefulSetRollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
+| `statefulSetRollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | StatefulSetRollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy.<br />NOTE: this field was previously named `rollingUpdate`. The `rollingUpdate`<br />name now refers to the leader-region migration configuration above. Update<br />existing CRs that set `rollingUpdate.partition` or<br />`rollingUpdate.maxUnavailable` to use `statefulSetRollingUpdate` instead. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
 | `rollingUpdate` _[DatanodeRollingUpdateSpec](#datanoderollingupdatespec)_ | RollingUpdate configures leader region migration off the datanode before<br />scale-down or rolling update. |  |  |
 
@@ -266,7 +266,6 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of replicas of the datanode. |  |  |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the datanode. |  |  |
 | `draining` _[DatanodeDrainStatus](#datanodedrainstatus) array_ | Draining lists the datanodes that are currently being drained to be<br />removed from the cluster. |  |  |
-| `pendingSchedulable` _integer array_ | PendingSchedulable lists the datanode node IDs that must be marked<br />schedulable again once their pods are ready (e.g. after a rolling update). |  |  |
 | `rollingUpgrade` _[DatanodeRollingUpgrade](#datanoderollingupgrade)_ | RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
 
 
