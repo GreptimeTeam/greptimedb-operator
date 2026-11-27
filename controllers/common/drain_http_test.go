@@ -15,6 +15,7 @@
 package common
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -39,7 +40,7 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		id, err := SubmitDatanodeDrain(srv.URL, 7, nil)
+		id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
 		if err != nil {
 			t.Fatalf("SubmitDatanodeDrain() error: %v", err)
 		}
@@ -54,7 +55,7 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, err := SubmitDatanodeDrain(srv.URL, 7, nil)
+		_, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
 		if !errors.Is(err, ErrDatanodeDrainUnsupported) {
 			t.Fatalf("SubmitDatanodeDrain() error = %v, want ErrDatanodeDrainUnsupported", err)
 		}
@@ -68,7 +69,7 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, err := SubmitDatanodeDrain(srv.URL, 7, nil)
+		_, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
 		if !errors.Is(err, ErrDatanodeDrainRunning) {
 			t.Fatalf("SubmitDatanodeDrain() error = %v, want ErrDatanodeDrainRunning", err)
 		}
@@ -84,7 +85,7 @@ func TestProcedureStatus(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	status, procErr, err := ProcedureStatus(srv.URL, "proc-1")
+	status, procErr, err := ProcedureStatus(context.Background(), srv.URL, "proc-1")
 	if err != nil {
 		t.Fatalf("ProcedureStatus() error: %v", err)
 	}
@@ -105,7 +106,42 @@ func TestMarkDatanodeSchedulable(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	if err := MarkDatanodeSchedulable(srv.URL, 7); err != nil {
+	if err := MarkDatanodeSchedulable(context.Background(), srv.URL, 7); err != nil {
 		t.Fatalf("MarkDatanodeSchedulable() error: %v", err)
+	}
+}
+
+func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls < 3 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Error: "not leader"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: "proc-1"})
+	}))
+	defer srv.Close()
+
+	id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	if err != nil {
+		t.Fatalf("SubmitDatanodeDrain() error: %v", err)
+	}
+	if id != "proc-1" {
+		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, "proc-1")
+	}
+	if calls < 3 {
+		t.Fatalf("expected at least 3 attempts, got %d", calls)
+	}
+}
+
+func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
+	resp := &httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"drain is running"}`),
+	}
+	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRunning", err)
 	}
 }

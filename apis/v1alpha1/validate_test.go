@@ -126,8 +126,8 @@ func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 		}
 	})
 
-	t.Run("datanode group without object storage", func(t *testing.T) {
-		cluster := newCluster(nil, nil)
+	t.Run("datanode group rolling update is rejected even with object storage", func(t *testing.T) {
+		cluster := newCluster(nil, objectStorage)
 		cluster.Spec.DatanodeGroups = []*DatanodeSpec{
 			{
 				Name:          "read",
@@ -137,6 +137,8 @@ func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 		}
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
+		} else if !strings.Contains(err.Error(), "not supported for datanodeGroups") {
+			t.Fatalf("expected 'not supported for datanodeGroups' error, got %v", err)
 		}
 	})
 

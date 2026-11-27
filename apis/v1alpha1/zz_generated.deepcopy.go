@@ -255,11 +255,6 @@ func (in *DatanodeStatus) DeepCopyInto(out *DatanodeStatus) {
 		*out = make([]DatanodeDrainStatus, len(*in))
 		copy(*out, *in)
 	}
-	if in.PendingSchedulable != nil {
-		in, out := &in.PendingSchedulable, &out.PendingSchedulable
-		*out = make([]uint64, len(*in))
-		copy(*out, *in)
-	}
 	if in.RollingUpgrade != nil {
 		in, out := &in.RollingUpgrade, &out.RollingUpgrade
 		*out = new(DatanodeRollingUpgrade)

@@ -159,8 +159,8 @@ func (in *GreptimeDBCluster) validateDatanodeGroups() error {
 			return fmt.Errorf("the datanode group name must be specified")
 		}
 
-		if datanode.IsEnableRollingUpdate() && !in.hasObjectStorage() {
-			return fmt.Errorf("datanode group %q: rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions", datanode.GetName())
+		if datanode.IsEnableRollingUpdate() {
+			return fmt.Errorf("datanode group %q: rollingUpdate.enabled is not supported for datanodeGroups yet", datanode.GetName())
 		}
 
 		if err := validateTomlConfig(datanode.GetConfig()); err != nil {

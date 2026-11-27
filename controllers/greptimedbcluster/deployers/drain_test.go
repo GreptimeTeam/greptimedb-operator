@@ -21,6 +21,7 @@ import (
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -317,6 +318,47 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 	}
 }
 
+func TestIsOldPodRestartIgnoresDefaultedFieldRefAPIVersion(t *testing.T) {
+	makeSts := func(fieldRefAPIVersion string) *appsv1.StatefulSet {
+		return &appsv1.StatefulSet{
+			Spec: appsv1.StatefulSetSpec{
+				Template: corev1.PodTemplateSpec{
+					Spec: corev1.PodSpec{
+						InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+						Containers: []corev1.Container{{
+							Name:  "main",
+							Image: "db:v1",
+							Env: []corev1.EnvVar{{
+								Name: "POD_IP",
+								ValueFrom: &corev1.EnvVarSource{
+									FieldRef: &corev1.ObjectFieldSelector{
+										APIVersion: fieldRefAPIVersion,
+										FieldPath:  "status.podIP",
+									},
+								},
+							}},
+						}},
+					},
+				},
+			},
+		}
+	}
+
+	d := &DatanodeDeployer{}
+	// The API server defaults FieldRef.APIVersion to "v1" on the persisted old
+	// object; the builder now also sets it explicitly, so the two must compare
+	// equal (no pod restart).
+	if d.isOldPodRestart(*makeSts("v1"), *makeSts("v1")) {
+		t.Fatal("isOldPodRestart() = true for matching defaulted env, want false")
+	}
+
+	// Regression guard: without the explicit "v1" in the builder, the old
+	// defaulted object would always look different and trigger a restart.
+	if !d.isOldPodRestart(*makeSts(""), *makeSts("v1")) {
+		t.Fatal("isOldPodRestart() = false for missing FieldRef.APIVersion, want true")
+	}
+}
+
 func TestRollingUpgradePartition(t *testing.T) {
 	tests := []struct {
 		name string
@@ -346,5 +388,58 @@ func TestRollingUpgradePartition(t *testing.T) {
 				t.Fatalf("rollingUpgradePartition() = %v, want %v", got, *tt.want)
 			}
 		})
+	}
+}
+
+func TestDatanodeSpecGroups(t *testing.T) {
+	withSingle := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+			},
+		},
+	}
+
+	groups := datanodeSpecGroups(withSingle)
+	if len(groups) != 1 || groups[0].spec != withSingle.Spec.Datanode || groups[0].groupID != nil {
+		t.Fatalf("datanodeSpecGroups(single) = %#v, want the single spec with nil groupID", groups)
+	}
+
+	withRotate := withSingle.DeepCopy()
+	withRotate.Spec.Datanode.RollingUpdate = &v1alpha1.DatanodeRollingUpdateSpec{
+		Enabled:   true,
+		Policy:    v1alpha1.RollingUpdatePolicyRotate,
+		TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+	}
+	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}
+
+	groups = datanodeSpecGroups(withRotate)
+	if len(groups) != 2 {
+		t.Fatalf("datanodeSpecGroups(rotate) len = %d, want 2", len(groups))
+	}
+	if groups[0].spec.GetName() != tempDatanodeGroupName || groups[0].groupID == nil || *groups[0].groupID != tempGroupID {
+		t.Fatalf("datanodeSpecGroups(rotate)[0] = %#v, want temp group first", groups[0])
+	}
+	if groups[1].spec != withRotate.Spec.Datanode || groups[1].groupID != nil {
+		t.Fatalf("datanodeSpecGroups(rotate)[1] = %#v, want formal spec with nil groupID", groups[1])
+	}
+
+	withGroups := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			DatanodeGroups: []*v1alpha1.DatanodeSpec{
+				{Name: "read", ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(2))}},
+				{Name: "write", ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))}},
+			},
+		},
+	}
+
+	groups = datanodeSpecGroups(withGroups)
+	if len(groups) != 2 {
+		t.Fatalf("datanodeSpecGroups(groups) len = %d, want 2", len(groups))
+	}
+	for i, group := range groups {
+		if group.groupID == nil || *group.groupID != int32(i) {
+			t.Fatalf("datanodeSpecGroups(groups)[%d].groupID = %v, want %d", i, group.groupID, i)
+		}
 	}
 }

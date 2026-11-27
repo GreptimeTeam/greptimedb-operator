@@ -57,6 +57,10 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 		greptimedbcluster.TestDrainRotateRollingUpgrade(ctx, h)
 	})
 
+	It("Test drain scale-down", func() {
+		greptimedbcluster.TestDrainScaleDown(ctx, h)
+	})
+
 	It("Test a cluster with dedicated WAL", func() {
 		greptimedbcluster.TestClusterDedicatedWAL(ctx, h)
 	})

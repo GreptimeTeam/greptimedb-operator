@@ -99,6 +99,25 @@ func (h *Helper) RunSQLTest(ctx context.Context, addr string, sqlFile string) er
 	return nil
 }
 
+// QuerySQLCount runs a single aggregate query (e.g. SELECT count(*) ...) and
+// returns the integer value of the first column of the first row. Unlike
+// RunSQLTest, it actually scans the result so callers can assert on the data.
+func (h *Helper) QuerySQLCount(ctx context.Context, addr string, query string) (int, error) {
+	url := fmt.Sprintf("postgres://postgres@%s/public?sslmode=disable", addr)
+
+	conn, err := pgx.Connect(context.Background(), url)
+	if err != nil {
+		return 0, err
+	}
+	defer conn.Close(ctx)
+
+	var count int
+	if err := conn.QueryRow(context.Background(), query).Scan(&count); err != nil {
+		return 0, err
+	}
+	return count, nil
+}
+
 // RunHTTPTest runs the HTTP request to the specified hostname with the given data.
 func (h *Helper) RunHTTPTest(url, data, httpMethod string) error {
 	req, err := http.NewRequest(httpMethod, url, strings.NewReader(data))

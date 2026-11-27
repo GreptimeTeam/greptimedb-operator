@@ -16,6 +16,7 @@ package common
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,6 +41,15 @@ const (
 	// greptimeDBErrCodeIllegalState matches common_error::StatusCode::IllegalState (1006),
 	// which metasrv returns when a datanode drain is already running.
 	greptimeDBErrCodeIllegalState = "1006"
+
+	// greptimeDBErrCodeIllegalStateValue is the numeric form of
+	// greptimeDBErrCodeIllegalState, used when the error code arrives in the JSON
+	// body instead of the response header.
+	greptimeDBErrCodeIllegalStateValue uint32 = 1006
+
+	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Drains can
+	// run for minutes, but a single HTTP call must not hang forever.
+	metaHTTPServiceTimeout = 30 * time.Second
 )
 
 // Procedure states returned by the metasrv procedure status API.
@@ -59,6 +69,10 @@ var (
 	// ErrDatanodeDrainUnsupported indicates the metasrv does not expose the drain API,
 	// e.g. on GreptimeDB versions older than v1.4.0.
 	ErrDatanodeDrainUnsupported = errors.New("metasrv does not support datanode drain")
+
+	// metaHTTPClient is shared by every metasrv admin API call. It carries a
+	// timeout so a stuck request cannot block a reconcile forever.
+	metaHTTPClient = &http.Client{Timeout: metaHTTPServiceTimeout}
 )
 
 // DatanodeNodeID computes the GreptimeDB datanode node ID assigned by the
@@ -117,8 +131,8 @@ type httpResponse struct {
 // nodeID and returns the procedure ID to poll. The drain fences the datanode and
 // migrates every leader region off it. If targetNodeID is non-nil, metasrv pins
 // the migrated leader regions to that datanode instead of scattering them.
-func SubmitDatanodeDrain(metaHTTPServiceURL string, nodeID uint64, targetNodeID *uint64) (string, error) {
-	resp, err := postJSON(metaHTTPServiceURL, datanodeDrainEndpoint, drainDatanodeRequest{NodeID: nodeID, TargetNodeID: targetNodeID})
+func SubmitDatanodeDrain(ctx context.Context, metaHTTPServiceURL string, nodeID uint64, targetNodeID *uint64) (string, error) {
+	resp, err := postJSON(ctx, metaHTTPServiceURL, datanodeDrainEndpoint, drainDatanodeRequest{NodeID: nodeID, TargetNodeID: targetNodeID})
 	if err != nil {
 		return "", err
 	}
@@ -136,9 +150,9 @@ func SubmitDatanodeDrain(metaHTTPServiceURL string, nodeID uint64, targetNodeID 
 
 // ProcedureStatus returns the state of a submitted procedure and, for failed
 // procedures, the error message reported by metasrv.
-func ProcedureStatus(metaHTTPServiceURL, procedureID string) (status, procError string, err error) {
+func ProcedureStatus(ctx context.Context, metaHTTPServiceURL, procedureID string) (status, procError string, err error) {
 	query := url.Values{"procedure_id": []string{procedureID}}.Encode()
-	resp, err := httpGet(metaHTTPServiceURL + procedureStatusEndpoint + "?" + query)
+	resp, err := httpGet(ctx, metaHTTPServiceURL+procedureStatusEndpoint+"?"+query)
 	if err != nil {
 		return "", "", err
 	}
@@ -156,8 +170,8 @@ func ProcedureStatus(metaHTTPServiceURL, procedureID string) (status, procError 
 
 // MarkDatanodeSchedulable restores scheduling for the datanode identified by nodeID,
 // removing the fence written by a previous drain.
-func MarkDatanodeSchedulable(metaHTTPServiceURL string, nodeID uint64) error {
-	resp, err := postJSON(metaHTTPServiceURL, datanodeMarkSchedulable, datanodeRequest{NodeID: nodeID})
+func MarkDatanodeSchedulable(ctx context.Context, metaHTTPServiceURL string, nodeID uint64) error {
+	resp, err := postJSON(ctx, metaHTTPServiceURL, datanodeMarkSchedulable, datanodeRequest{NodeID: nodeID})
 	if err != nil {
 		return err
 	}
@@ -169,9 +183,9 @@ func MarkDatanodeSchedulable(metaHTTPServiceURL string, nodeID uint64) error {
 }
 
 // DatanodeSchedulingStatus reports whether the datanode may receive new regions.
-func DatanodeSchedulingStatus(metaHTTPServiceURL string, nodeID uint64) (bool, error) {
+func DatanodeSchedulingStatus(ctx context.Context, metaHTTPServiceURL string, nodeID uint64) (bool, error) {
 	query := url.Values{"node_id": []string{fmt.Sprintf("%d", nodeID)}}.Encode()
-	resp, err := httpGet(metaHTTPServiceURL + datanodeSchedulingStatus + "?" + query)
+	resp, err := httpGet(ctx, metaHTTPServiceURL+datanodeSchedulingStatus+"?"+query)
 	if err != nil {
 		return false, err
 	}
@@ -187,19 +201,47 @@ func DatanodeSchedulingStatus(metaHTTPServiceURL string, nodeID uint64) (bool, e
 	return result.Schedulable, nil
 }
 
-// postJSON posts the JSON-encoded payload and retries only transient network errors,
-// so a business rejection from metasrv is returned as-is instead of being retried.
-// The response body is fully read and closed before returning.
-func postJSON(metaHTTPServiceURL, endpoint string, payload any) (*httpResponse, error) {
+// postJSON posts the JSON-encoded payload to the endpoint and returns the
+// response body. It retries transient network errors and transient metasrv
+// rejections (e.g. the not-leader 500 from an HA metasrv), while business
+// rejections are returned as-is.
+func postJSON(ctx context.Context, metaHTTPServiceURL, endpoint string, payload any) (*httpResponse, error) {
 	body, err := json.Marshal(payload)
 	if err != nil {
 		return nil, err
 	}
+	return doHTTP(ctx, http.MethodPost, metaHTTPServiceURL+endpoint, func() io.Reader {
+		return bytes.NewReader(body)
+	}, "application/json")
+}
 
+// httpGet fetches the given URL and returns the response body. It retries
+// transient network errors and transient metasrv rejections.
+func httpGet(ctx context.Context, requestURL string) (*httpResponse, error) {
+	return doHTTP(ctx, http.MethodGet, requestURL, nil, "")
+}
+
+// doHTTP performs a single HTTP request with retries, shared by postJSON and
+// httpGet. Each attempt builds a fresh request so a POST body can be re-read.
+// The response body is fully read and closed before returning.
+func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Reader, contentType string) (*httpResponse, error) {
 	var resp httpResponse
-	err = retry.Do(
+	err := retry.Do(
 		func() error {
-			rsp, err := http.Post(metaHTTPServiceURL+endpoint, "application/json", bytes.NewReader(body))
+			var body io.Reader
+			if newBody != nil {
+				body = newBody()
+			}
+
+			req, err := http.NewRequestWithContext(ctx, method, requestURL, body)
+			if err != nil {
+				return err
+			}
+			if contentType != "" {
+				req.Header.Set("Content-Type", contentType)
+			}
+
+			rsp, err := metaHTTPClient.Do(req)
 			if err != nil {
 				return err
 			}
@@ -207,44 +249,45 @@ func postJSON(metaHTTPServiceURL, endpoint string, payload any) (*httpResponse, 
 
 			resp.statusCode = rsp.StatusCode
 			resp.header = rsp.Header
-			resp.body, err = io.ReadAll(rsp.Body)
-			return err
+			if resp.body, err = io.ReadAll(rsp.Body); err != nil {
+				return err
+			}
+
+			if isRetryableMetasrvError(resp) {
+				return fmt.Errorf("transient metasrv error: status %d", resp.statusCode)
+			}
+			return nil
 		},
 		retry.Attempts(5),
 		retry.Delay(time.Second),
 		retry.DelayType(retry.FixedDelay),
 	)
-	if err != nil {
+	if err != nil && resp.statusCode == 0 {
 		return nil, err
 	}
 	return &resp, nil
 }
 
-// httpGet fetches the given URL and retries only transient network errors. The
-// response body is fully read and closed before returning.
-func httpGet(requestURL string) (*httpResponse, error) {
-	var resp httpResponse
-	err := retry.Do(
-		func() error {
-			rsp, err := http.Get(requestURL)
-			if err != nil {
-				return err
-			}
-			defer rsp.Body.Close()
-
-			resp.statusCode = rsp.StatusCode
-			resp.header = rsp.Header
-			resp.body, err = io.ReadAll(rsp.Body)
-			return err
-		},
-		retry.Attempts(5),
-		retry.Delay(time.Second),
-		retry.DelayType(retry.FixedDelay),
-	)
-	if err != nil {
-		return nil, err
+// isRetryableMetasrvError reports whether a non-2xx response is a transient
+// metasrv failure worth retrying. With HA metasrv (meta.replicas > 1), every
+// admin handler first ensures the request is served by the leader and returns
+// 500 "not leader" otherwise, so a call to the meta ClusterIP service fails
+// until it lands on the leader. Business rejections (404 unsupported, 1006 drain
+// already running) are not retried.
+func isRetryableMetasrvError(resp httpResponse) bool {
+	if resp.statusCode < 500 || resp.statusCode > 599 {
+		return false
 	}
-	return &resp, nil
+
+	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState {
+		return false
+	}
+
+	var body metasrvErrorBody
+	if json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeIllegalStateValue {
+		return false
+	}
+	return true
 }
 
 func metasrvErrorFromResponse(resp *httpResponse, action string) error {
@@ -253,13 +296,18 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 		return fmt.Errorf("%w: %s (status %d)", ErrDatanodeDrainUnsupported, action, resp.statusCode)
 	}
 
-	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState {
+	var body metasrvErrorBody
+	hasBody := json.Unmarshal(resp.body, &body) == nil
+
+	// metasrv returns IllegalState (1006) when a drain is already running. The
+	// code may arrive as a header or in the JSON body.
+	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState ||
+		(hasBody && body.Code == greptimeDBErrCodeIllegalStateValue) {
 		return fmt.Errorf("%w: %s", ErrDatanodeDrainRunning, action)
 	}
 
 	msg := ""
-	var body metasrvErrorBody
-	if json.Unmarshal(resp.body, &body) == nil && body.Error != "" {
+	if hasBody && body.Error != "" {
 		msg = body.Error
 	} else {
 		msg = strings.TrimSpace(string(resp.body))

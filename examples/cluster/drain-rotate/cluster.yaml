@@ -11,6 +11,7 @@ spec:
     replicas: 1
   meta:
     replicas: 1
+    enableRegionFailover: true
     backendStorage:
       etcd:
         endpoints:
@@ -22,12 +23,12 @@ spec:
       # Rotate migrates one datanode at a time into a temporary datanode group
       # and rotates the regions across the nodes (N+1 rounds) during a rolling upgrade.
       policy: rotate
-      tempGroup:
-        # The operator creates this temporary datanode group automatically; there
-        # is no need to list it in datanodeGroups. It always runs a single
-        # replica. Optionally override the pod template:
-        # main:
-        #   image: greptime/greptimedb:latest
+      tempGroup: {}
+      # The operator creates this temporary datanode group automatically; there
+      # is no need to list it in datanodeGroups. It always runs a single
+      # replica. Optionally override the pod template:
+      # main:
+      #   image: greptime/greptimedb:latest
   objectStorage:
     s3:
       bucket: "greptimedb"

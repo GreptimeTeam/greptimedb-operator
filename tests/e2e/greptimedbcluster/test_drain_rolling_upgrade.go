@@ -134,6 +134,10 @@ func runDrainRollingUpgrade(ctx context.Context, h *helper.Helper, crFile string
 	err = h.RunSQLTest(ctx, frontendAddr, verifySQL)
 	Expect(err).NotTo(HaveOccurred(), "failed to run verify sql test")
 
+	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM drain_table")
+	Expect(err).NotTo(HaveOccurred(), "failed to query drain_table count")
+	Expect(count).To(Equal(9), "drain_table should have the 8 seeded rows plus the one inserted by the verify script")
+
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()
 

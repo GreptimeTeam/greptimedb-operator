@@ -448,7 +448,7 @@ const (
 )
 
 // DatanodeRollingUpdateSpec configures leader region migration off a datanode
-// during a rolling update.
+// before it is removed by a scale-down or restarted by a rolling update.
 type DatanodeRollingUpdateSpec struct {
 	// Enabled indicates whether to migrate leader regions off a datanode before
 	// it is removed by a scale-down or before its pod is restarted by a rolling
@@ -464,9 +464,10 @@ type DatanodeRollingUpdateSpec struct {
 	Policy RollingUpdatePolicy `json:"policy,omitempty"`
 
 	// TempGroup configures the temporary datanode group used by the Rotate policy.
-	// When set, the operator creates and manages the temp group automatically and
-	// there is no need to add it to datanodeGroups. The temp group always runs a
-	// single replica. If not set, the formal datanode's template is reused.
+	// The operator creates and manages the temp group automatically and there is
+	// no need to add it to datanodeGroups. The temp group always runs a single
+	// replica. This is required when policy is rotate; its pod template defaults
+	// to the formal datanode's template and can be overridden per-field.
 	// +optional
 	TempGroup *TempDatanodeGroupSpec `json:"tempGroup,omitempty"`
 }
@@ -503,6 +504,11 @@ type DatanodeSpec struct {
 
 	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
 	// We always use the `RollingUpdate` strategy.
+	//
+	// NOTE: this field was previously named `rollingUpdate`. The `rollingUpdate`
+	// name now refers to the leader-region migration configuration above. Update
+	// existing CRs that set `rollingUpdate.partition` or
+	// `rollingUpdate.maxUnavailable` to use `statefulSetRollingUpdate` instead.
 	// +optional
 	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
 
@@ -1154,11 +1160,6 @@ type DatanodeStatus struct {
 	// removed from the cluster.
 	// +optional
 	Draining []DatanodeDrainStatus `json:"draining,omitempty"`
-
-	// PendingSchedulable lists the datanode node IDs that must be marked
-	// schedulable again once their pods are ready (e.g. after a rolling update).
-	// +optional
-	PendingSchedulable []uint64 `json:"pendingSchedulable,omitempty"`
 
 	// RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is
 	// set while a rolling upgrade with a temp datanode group is in progress.

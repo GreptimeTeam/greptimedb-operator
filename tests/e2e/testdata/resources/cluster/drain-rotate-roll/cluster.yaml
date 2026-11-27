@@ -13,6 +13,7 @@ spec:
     replicas: 1
   meta:
     replicas: 1
+    enableRegionFailover: true
     backendStorage:
       etcd:
         endpoints:

@@ -22,6 +22,7 @@ import (
 	"reflect"
 	"sort"
 	"sync"
+	"time"
 
 	"dario.cat/mergo"
 	appsv1 "k8s.io/api/apps/v1"
@@ -64,9 +65,12 @@ type DatanodeDeployer struct {
 	// turns into a quick no-op once the node has no leader regions left).
 	drainTrackers sync.Map
 
-	// drainUnsupported remembers, per cluster, that the metasrv does not expose
-	// the drain API (GreptimeDB < v1.4.0). Once observed, the drain orchestration
-	// is skipped for that cluster instead of repeatedly hitting 404 endpoints.
+	// drainUnsupported remembers, per cluster, until when the metasrv is assumed
+	// not to expose the drain API (GreptimeDB < v1.4.0). While the entry is
+	// valid the drain orchestration is skipped for that cluster instead of
+	// repeatedly hitting 404 endpoints. The entry expires so an operator that
+	// upgrades GreptimeDB (or hits a transient 404) re-probes instead of keeping
+	// the drain disabled forever.
 	drainUnsupported sync.Map
 }
 
@@ -257,6 +261,10 @@ type drainProc struct {
 	status      string
 }
 
+// drainUnsupportedTTL is how long a cluster is remembered as not supporting the
+// drain API before the operator re-probes it.
+const drainUnsupportedTTL = 30 * time.Minute
+
 func (t *drainTracker) get(nodeID uint64) (drainProc, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -324,12 +332,23 @@ func (d *DatanodeDeployer) getDrainTracker(cluster *v1alpha1.GreptimeDBCluster) 
 }
 
 func (d *DatanodeDeployer) isDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) bool {
-	_, ok := d.drainUnsupported.Load(client.ObjectKeyFromObject(cluster))
-	return ok
+	value, ok := d.drainUnsupported.Load(client.ObjectKeyFromObject(cluster))
+	if !ok {
+		return false
+	}
+	expiresAt, ok := value.(time.Time)
+	if !ok {
+		return false
+	}
+	if time.Now().After(expiresAt) {
+		d.drainUnsupported.Delete(client.ObjectKeyFromObject(cluster))
+		return false
+	}
+	return true
 }
 
 func (d *DatanodeDeployer) markDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) {
-	d.drainUnsupported.Store(client.ObjectKeyFromObject(cluster), struct{}{})
+	d.drainUnsupported.Store(client.ObjectKeyFromObject(cluster), time.Now().Add(drainUnsupportedTTL))
 }
 
 // ensureDatanodeScaleSafety drains datanodes before they are removed by a
@@ -419,7 +438,7 @@ func (d *DatanodeDeployer) drainScaleDownPods(ctx context.Context, cluster *v1al
 func (d *DatanodeDeployer) drainNode(ctx context.Context, metaURL string, tracker *drainTracker, nodeID uint64, targetNodeID *uint64) (bool, error) {
 	proc, ok := tracker.get(nodeID)
 	if !ok || proc.procedureID == "" {
-		id, err := common.SubmitDatanodeDrain(metaURL, nodeID, targetNodeID)
+		id, err := common.SubmitDatanodeDrain(ctx, metaURL, nodeID, targetNodeID)
 		if err != nil {
 			if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 				return false, fmt.Errorf("%w: node %d", common.ErrDatanodeDrainUnsupported, nodeID)
@@ -436,7 +455,7 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, metaURL string, tracke
 		tracker.put(nodeID, proc)
 	}
 
-	status, procError, err := common.ProcedureStatus(metaURL, proc.procedureID)
+	status, procError, err := common.ProcedureStatus(ctx, metaURL, proc.procedureID)
 	if err != nil {
 		return false, err
 	}
@@ -500,19 +519,23 @@ func (d *DatanodeDeployer) ensureRollingUpgradeDrain(ctx context.Context, cluste
 		return nil
 	}
 
-	if spec.GetRollingUpdatePolicy() == v1alpha1.RollingUpdatePolicyRotate {
-		// Continue an in-progress rotation, or start a new one on a pod restart.
-		if cluster.Status.Datanode.RollingUpgrade == nil && !d.isOldPodRestart(*newSts, *oldSts) {
-			return nil
-		}
-		return d.ensureRotateRollingUpgrade(ctx, cluster, newSts, oldSts)
+	// Rolling-update drain (both Scatter and Rotate) is gated on region failover:
+	// a drained node keeps its follower replicas, and the Rotate teardown deletes
+	// the temp group that holds followers, so metasrv must be able to clean them
+	// up via region failover.
+	if !cluster.GetMeta().IsEnableRegionFailover() {
+		return nil
 	}
 
-	// Continue an in-progress Scatter rolling upgrade even after the StatefulSet
-	// has been patched (the next pods are not restarted yet), or start a new one
-	// on a pod restart.
+	// Continue an in-progress rolling upgrade even after the StatefulSet has been
+	// patched (the next pods are not restarted yet), or start a new one on a pod
+	// restart. This gate is policy-independent.
 	if cluster.Status.Datanode.RollingUpgrade == nil && !d.isOldPodRestart(*newSts, *oldSts) {
 		return nil
+	}
+
+	if spec.GetRollingUpdatePolicy() == v1alpha1.RollingUpdatePolicyRotate {
+		return d.ensureRotateRollingUpgrade(ctx, cluster, newSts, oldSts)
 	}
 	return d.ensureScatterRollingUpgradeDrain(ctx, cluster, newSts, oldSts)
 }
@@ -547,7 +570,7 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 
 	switch ru.Phase {
 	case v1alpha1.RollingUpgradePhaseDrain:
-		return d.scatterDrainFormalNode(ctx, cluster, newSts, groupID, startNodeID)
+		return d.scatterDrainFormalNode(ctx, cluster, groupID, startNodeID)
 	case v1alpha1.RollingUpgradePhaseUpgrade:
 		return d.scatterUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID)
 	}
@@ -556,10 +579,8 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 
 // scatterDrainFormalNode drains the current formal datanode with no target so
 // metasrv scatters its leader regions, then advances to the Upgrade phase.
-func (d *DatanodeDeployer) scatterDrainFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts *appsv1.StatefulSet, groupID, startNodeID int32) error {
+func (d *DatanodeDeployer) scatterDrainFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
 	ru := cluster.Status.Datanode.RollingUpgrade
-
-	_ = newSts // The partition is set by the builder from the rotation state.
 
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
 	metaURL := common.GetMetaHTTPServiceURL(cluster)
@@ -609,7 +630,7 @@ func (d *DatanodeDeployer) scatterUpgradeFormalNode(ctx context.Context, cluster
 
 	// Mark the upgraded node schedulable so the next node can drain into it.
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
-	if err := common.MarkDatanodeSchedulable(common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
+	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
 		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 			d.markDrainUnsupported(cluster)
 			return nil
@@ -650,14 +671,14 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 	}
 
 	if ru.Ordinal < 0 {
-		return d.rotateDrainTempGroup(ctx, cluster, newSts, groupID, startNodeID)
+		return d.rotateDrainTempGroup(ctx, cluster, groupID, startNodeID)
 	}
 
 	switch ru.Phase {
 	case v1alpha1.RollingUpgradePhasePrepareTemp:
-		return d.prepareTempGroup(ctx, cluster, newSts, groupID, startNodeID, replicas)
+		return d.prepareTempGroup(ctx, cluster, groupID, startNodeID, replicas)
 	case v1alpha1.RollingUpgradePhaseDrain:
-		return d.rotateDrainFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
+		return d.rotateDrainFormalNode(ctx, cluster, groupID, startNodeID, replicas)
 	case v1alpha1.RollingUpgradePhaseUpgrade:
 		return d.rotateUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
 	}
@@ -666,7 +687,7 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 
 // prepareTempGroup waits for the auto-generated temp datanode group to be ready
 // before the Rotate rolling upgrade drains the first formal datanode into it.
-func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts *appsv1.StatefulSet, groupID, startNodeID, replicas int32) error {
+func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID, replicas int32) error {
 	ru := cluster.Status.Datanode.RollingUpgrade
 
 	tempName := common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
@@ -687,7 +708,7 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 	if err != nil {
 		return err
 	}
-	if err := common.MarkDatanodeSchedulable(common.GetMetaHTTPServiceURL(cluster), tempNodeID); err != nil {
+	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), tempNodeID); err != nil {
 		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 			d.markDrainUnsupported(cluster)
 			return nil
@@ -696,16 +717,14 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 	}
 
 	ru.Phase = v1alpha1.RollingUpgradePhaseDrain
-	return d.rotateDrainFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
+	return d.rotateDrainFormalNode(ctx, cluster, groupID, startNodeID, replicas)
 }
 
 // rotateDrainFormalNode drains the current formal datanode into its rotation
 // target, then lowers the StatefulSet partition so the pod restarts with the new
 // version.
-func (d *DatanodeDeployer) rotateDrainFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts *appsv1.StatefulSet, groupID, startNodeID, replicas int32) error {
+func (d *DatanodeDeployer) rotateDrainFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID, replicas int32) error {
 	ru := cluster.Status.Datanode.RollingUpgrade
-
-	_ = newSts // The partition is set by the builder from the rotation state.
 
 	target, err := d.rotateTargetNodeID(cluster, ru.Ordinal, replicas, groupID, startNodeID)
 	if err != nil {
@@ -760,7 +779,7 @@ func (d *DatanodeDeployer) rotateUpgradeFormalNode(ctx context.Context, cluster 
 
 	// Mark the upgraded node schedulable so the next node can drain into it.
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
-	if err := common.MarkDatanodeSchedulable(common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
+	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
 		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 			d.markDrainUnsupported(cluster)
 			return nil
@@ -779,9 +798,7 @@ func (d *DatanodeDeployer) rotateUpgradeFormalNode(ctx context.Context, cluster 
 
 // rotateDrainTempGroup drains the temp group to the last formal node and finishes
 // the rotation.
-func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts *appsv1.StatefulSet, groupID, startNodeID int32) error {
-	_ = newSts // The partition is set by the builder from the rotation state.
-
+func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
 	tempNodeID, err := d.tempDatanodeNodeID(cluster)
 	if err != nil {
 		return err
@@ -885,10 +902,11 @@ func (d *DatanodeDeployer) isPodUpgraded(ctx context.Context, sts *appsv1.Statef
 	return false, nil
 }
 
-// rollingUpgradePartition returns the StatefulSet partition for the Rotate
-// rolling upgrade, or nil when no rotation is in progress. During the Drain phase
-// the current pod is kept from updating (partition = ordinal+1); during the
-// Upgrade phase the current pod is being restarted (partition = ordinal).
+// rollingUpgradePartition returns the StatefulSet partition for a rolling
+// upgrade (Scatter or Rotate), or nil when no rolling upgrade is in progress.
+// During the Drain phase the current pod is kept from updating (partition =
+// ordinal+1); during the Upgrade phase the current pod is being restarted
+// (partition = ordinal).
 func rollingUpgradePartition(cluster *v1alpha1.GreptimeDBCluster) *int32 {
 	ru := cluster.Status.Datanode.RollingUpgrade
 	if ru == nil {
@@ -914,70 +932,6 @@ func (d *DatanodeDeployer) persistRollingUpgrade(ctx context.Context, cluster *v
 	return result
 }
 
-// persistPendingSchedulable records the node IDs that must be marked schedulable
-// after the rollout completes.
-func (d *DatanodeDeployer) persistPendingSchedulable(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, pending []uint64) error {
-	sort.Slice(pending, func(i, j int) bool { return pending[i] < pending[j] })
-	if reflect.DeepEqual(cluster.Status.Datanode.PendingSchedulable, pending) {
-		return nil
-	}
-
-	cluster.Status.Datanode.PendingSchedulable = pending
-	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-		klog.Errorf("Failed to update pending schedulable status: %s", err)
-		return err
-	}
-	return nil
-}
-
-// markPendingSchedulable restores scheduling for datanodes that were drained for
-// a rolling update. It runs as a post-sync hook, i.e. after the rolled pods are
-// ready again.
-func (d *DatanodeDeployer) markPendingSchedulable(ctx context.Context, crdObject client.Object) error {
-	cluster, err := d.GetCluster(crdObject)
-	if err != nil {
-		return err
-	}
-
-	pending := cluster.Status.Datanode.PendingSchedulable
-	if len(pending) == 0 {
-		return nil
-	}
-
-	if d.isDrainUnsupported(cluster) {
-		cluster.Status.Datanode.PendingSchedulable = nil
-		if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-			klog.Errorf("Failed to clear pending schedulable status: %s", err)
-			return err
-		}
-		return nil
-	}
-
-	metaURL := common.GetMetaHTTPServiceURL(cluster)
-	for _, nodeID := range pending {
-		if err := common.MarkDatanodeSchedulable(metaURL, nodeID); err != nil {
-			if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-				d.markDrainUnsupported(cluster)
-				cluster.Status.Datanode.PendingSchedulable = nil
-				if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-					klog.Errorf("Failed to clear pending schedulable status: %s", err)
-					return err
-				}
-				return nil
-			}
-			return err
-		}
-		klog.Infof("Marked datanode %d schedulable after rolling update", nodeID)
-	}
-
-	cluster.Status.Datanode.PendingSchedulable = nil
-	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-		klog.Errorf("Failed to clear pending schedulable status: %s", err)
-		return err
-	}
-	return nil
-}
-
 // markScaleUpPodsSchedulable restores scheduling for datanodes whose ordinals fall
 // in [oldReplicas, newReplicas), removing any fence left by a previous drain.
 func (d *DatanodeDeployer) markScaleUpPodsSchedulable(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, oldReplicas, newReplicas int32) error {
@@ -993,7 +947,7 @@ func (d *DatanodeDeployer) markScaleUpPodsSchedulable(ctx context.Context, clust
 	metaURL := common.GetMetaHTTPServiceURL(cluster)
 	for ordinal := oldReplicas; ordinal < newReplicas; ordinal++ {
 		nodeID := common.DatanodeNodeID(ordinal, groupID, startNodeID)
-		if err := common.MarkDatanodeSchedulable(metaURL, nodeID); err != nil {
+		if err := common.MarkDatanodeSchedulable(ctx, metaURL, nodeID); err != nil {
 			if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 				d.markDrainUnsupported(cluster)
 				return nil
@@ -1046,23 +1000,50 @@ const tempGroupID int32 = 1
 // tempDatanodeGroupName is the name of the auto-generated temp datanode group.
 const tempDatanodeGroupName = "temp"
 
+// datanodeSpecGroup pairs a datanode spec with the StatefulSet group ID it was
+// generated for. A nil groupID means the single (non-group) datanode, which uses
+// group ID -1 when computing node IDs.
+type datanodeSpecGroup struct {
+	spec    *v1alpha1.DatanodeSpec
+	groupID *int32
+}
+
+// datanodeSpecGroups returns the datanode specs the builders must generate
+// resources for, in the order they should be applied. For a single datanode the
+// auto-generated temp group (if any) comes first so the Rotate orchestration can
+// wait on it without a chicken-and-egg deadlock; for datanodeGroups each group
+// keeps its declared index as its group ID.
+func datanodeSpecGroups(cluster *v1alpha1.GreptimeDBCluster) []datanodeSpecGroup {
+	if cluster.GetDatanode() != nil {
+		groups := make([]datanodeSpecGroup, 0, 2)
+		if temp := autoTempGroupSpec(cluster); temp != nil {
+			groupID := tempGroupID
+			groups = append(groups, datanodeSpecGroup{spec: temp, groupID: &groupID})
+		}
+		groups = append(groups, datanodeSpecGroup{spec: cluster.GetDatanode()})
+		return groups
+	}
+
+	groups := make([]datanodeSpecGroup, 0, len(cluster.GetDatanodeGroups()))
+	for i, group := range cluster.GetDatanodeGroups() {
+		groupID := int32(i)
+		groups = append(groups, datanodeSpecGroup{spec: group, groupID: &groupID})
+	}
+	return groups
+}
+
 // datanodeSpecForStatefulSet resolves the datanode spec and group ID that a
 // StatefulSet was generated from. The single datanode has group ID -1, the
 // auto-generated temp group has group ID tempGroupID, and each datanode group
 // uses its index in DatanodeGroups.
 func datanodeSpecForStatefulSet(cluster *v1alpha1.GreptimeDBCluster, stsName string) (*v1alpha1.DatanodeSpec, int32, error) {
-	if cluster.GetDatanode() != nil {
-		if common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, cluster.GetDatanode().GetName()) == stsName {
-			return cluster.GetDatanode(), -1, nil
-		}
-		if spec := autoTempGroupSpec(cluster); spec != nil && common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, spec.GetName()) == stsName {
-			return spec, tempGroupID, nil
-		}
-	}
-
-	for i, group := range cluster.GetDatanodeGroups() {
-		if common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, group.GetName()) == stsName {
-			return group, int32(i), nil
+	for _, group := range datanodeSpecGroups(cluster) {
+		if common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, group.spec.GetName()) == stsName {
+			groupID := int32(-1)
+			if group.groupID != nil {
+				groupID = *group.groupID
+			}
+			return group.spec, groupID, nil
 		}
 	}
 
@@ -1116,7 +1097,6 @@ func (d *DatanodeDeployer) tempDatanodeNodeID(cluster *v1alpha1.GreptimeDBCluste
 
 func (d *DatanodeDeployer) PostSyncHooks() []deployer.Hook {
 	return []deployer.Hook{
-		d.markPendingSchedulable,
 		d.turnOffMaintenanceMode,
 	}
 }
@@ -1314,24 +1294,8 @@ func (b *datanodeBuilder) BuildService() deployer.Builder {
 		return b
 	}
 
-	if b.Cluster.GetDatanode() != nil {
-		specs := []*v1alpha1.DatanodeSpec{b.Cluster.GetDatanode()}
-		if temp := autoTempGroupSpec(b.Cluster); temp != nil {
-			specs = append(specs, temp)
-		}
-		for _, spec := range specs {
-			svc, err := b.generateDatanodeService(spec)
-			if err != nil {
-				b.Err = err
-				return b
-			}
-			b.Objects = append(b.Objects, svc)
-		}
-		return b
-	}
-
-	for _, datanodeSpec := range b.Cluster.GetDatanodeGroups() {
-		svc, err := b.generateDatanodeService(datanodeSpec)
+	for _, group := range datanodeSpecGroups(b.Cluster) {
+		svc, err := b.generateDatanodeService(group.spec)
 		if err != nil {
 			b.Err = err
 			return b
@@ -1351,24 +1315,8 @@ func (b *datanodeBuilder) BuildConfigMap() deployer.Builder {
 		return b
 	}
 
-	if b.Cluster.GetDatanode() != nil {
-		specs := []*v1alpha1.DatanodeSpec{b.Cluster.GetDatanode()}
-		if temp := autoTempGroupSpec(b.Cluster); temp != nil {
-			specs = append(specs, temp)
-		}
-		for _, spec := range specs {
-			cm, err := b.GenerateConfigMap(spec)
-			if err != nil {
-				b.Err = err
-				return b
-			}
-			b.Objects = append(b.Objects, cm)
-		}
-		return b
-	}
-
-	for _, datanodeSpec := range b.Cluster.GetDatanodeGroups() {
-		cm, err := b.GenerateConfigMap(datanodeSpec)
+	for _, group := range datanodeSpecGroups(b.Cluster) {
+		cm, err := b.GenerateConfigMap(group.spec)
 		if err != nil {
 			b.Err = err
 			return b
@@ -1397,33 +1345,12 @@ func (b *datanodeBuilder) BuildStatefulSet() deployer.Builder {
 		b.Objects = append(b.Objects, cm)
 	}
 
-	if b.Cluster.GetDatanode() != nil {
-		// Generate the temp StatefulSet before the formal one. The formal
-		// StatefulSet's Apply runs the Rotate drain orchestration, which waits for
-		// the temp group to be ready; creating the temp StatefulSet first avoids a
-		// chicken-and-egg deadlock on the first reconcile.
-		if temp := autoTempGroupSpec(b.Cluster); temp != nil {
-			groupID := tempGroupID
-			sts, err := b.generateDatanodeStatefulSet(&groupID, temp)
-			if err != nil {
-				b.Err = err
-				return b
-			}
-			b.Objects = append(b.Objects, sts)
-		}
-
-		sts, err := b.generateDatanodeStatefulSet(nil, b.Cluster.GetDatanode())
-		if err != nil {
-			b.Err = err
-			return b
-		}
-		b.Objects = append(b.Objects, sts)
-		return b
-	}
-
-	for i, datanodeSpec := range b.Cluster.GetDatanodeGroups() {
-		groupID := int32(i)
-		sts, err := b.generateDatanodeStatefulSet(&groupID, datanodeSpec)
+	// datanodeSpecGroups returns the auto-generated temp group first so the
+	// formal StatefulSet's Apply (which runs the Rotate drain orchestration and
+	// waits for the temp group to be ready) never deadlocks on the first
+	// reconcile.
+	for _, group := range datanodeSpecGroups(b.Cluster) {
+		sts, err := b.generateDatanodeStatefulSet(group.groupID, group.spec)
 		if err != nil {
 			b.Err = err
 			return b
@@ -1447,24 +1374,8 @@ func (b *datanodeBuilder) BuildPodMonitor() deployer.Builder {
 		return b
 	}
 
-	if b.Cluster.GetDatanode() != nil {
-		names := []string{common.ResourceName(b.Cluster.Name, b.RoleKind)}
-		if temp := autoTempGroupSpec(b.Cluster); temp != nil {
-			names = append(names, common.ResourceName(b.Cluster.Name, b.RoleKind, temp.GetName()))
-		}
-		for _, name := range names {
-			pm, err := b.GeneratePodMonitor(b.Cluster.Namespace, name)
-			if err != nil {
-				b.Err = err
-				return b
-			}
-			b.Objects = append(b.Objects, pm)
-		}
-		return b
-	}
-
-	for _, datanodeSpec := range b.Cluster.GetDatanodeGroups() {
-		pm, err := b.GeneratePodMonitor(b.Cluster.Namespace, common.ResourceName(b.Cluster.Name, b.RoleKind, datanodeSpec.GetName()))
+	for _, group := range datanodeSpecGroups(b.Cluster) {
+		pm, err := b.GeneratePodMonitor(b.Cluster.Namespace, common.ResourceName(b.Cluster.Name, b.RoleKind, group.spec.GetName()))
 		if err != nil {
 			b.Err = err
 			return b

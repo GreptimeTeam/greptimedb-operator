@@ -34888,11 +34888,6 @@ spec:
                       - nodeId
                       type: object
                     type: array
-                  pendingSchedulable:
-                    items:
-                      format: int64
-                      type: integer
-                    type: array
                   readyReplicas:
                     format: int32
                     type: integer
