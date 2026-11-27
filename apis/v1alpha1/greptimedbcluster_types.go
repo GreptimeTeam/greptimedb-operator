@@ -463,13 +463,18 @@ type DatanodeRollingUpdateSpec struct {
 	// +optional
 	Policy RollingUpdatePolicy `json:"policy,omitempty"`
 
-	// TempGroup is the pod template for the temporary datanode group used by the
-	// Rotate policy. When set, the operator creates and manages the temp group
-	// automatically and there is no need to add it to datanodeGroups. The temp
-	// group always runs a single replica. If not set, the formal datanode's
-	// template is reused.
+	// TempGroup configures the temporary datanode group used by the Rotate policy.
+	// When set, the operator creates and manages the temp group automatically and
+	// there is no need to add it to datanodeGroups. The temp group always runs a
+	// single replica. If not set, the formal datanode's template is reused.
 	// +optional
-	TempGroup *PodTemplateSpec `json:"tempGroup,omitempty"`
+	TempGroup *TempDatanodeGroupSpec `json:"tempGroup,omitempty"`
+}
+
+// TempDatanodeGroupSpec configures the temporary datanode group used by the
+// Rotate rolling update policy. The group always runs a single replica.
+type TempDatanodeGroupSpec struct {
+	PodTemplateSpec `json:",inline"`
 }
 
 // DatanodeSpec is the specification for datanode component.

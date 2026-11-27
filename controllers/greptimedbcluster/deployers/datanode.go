@@ -1076,7 +1076,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 	spec.RollingUpdate = nil
 	spec.StartNodeID = nil
 
-	if tempTemplate := dn.RollingUpdate.TempGroup; tempTemplate != nil {
+	if tempGroup := dn.RollingUpdate.TempGroup; tempGroup != nil {
 		if spec.Template == nil {
 			spec.Template = &v1alpha1.PodTemplateSpec{}
 		}
@@ -1085,7 +1085,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 		}
 		// Merge the temp group template over the formal datanode template so only
 		// the fields to override (e.g. image, resources, annotations) need to be set.
-		_ = mergo.Merge(spec.Template, tempTemplate, mergo.WithOverride)
+		_ = mergo.Merge(spec.Template, &tempGroup.PodTemplateSpec, mergo.WithOverride)
 	}
 	return spec
 }

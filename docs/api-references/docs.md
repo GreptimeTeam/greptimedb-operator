@@ -203,7 +203,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
 | `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. |  | Enum: [scatter rotate] <br /> |
-| `tempGroup` _[PodTemplateSpec](#podtemplatespec)_ | TempGroup is the pod template for the temporary datanode group used by the<br />Rotate policy. When set, the operator creates and manages the temp group<br />automatically and there is no need to add it to datanodeGroups. The temp<br />group always runs a single replica. If not set, the formal datanode's<br />template is reused. |  |  |
+| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />When set, the operator creates and manages the temp group automatically and<br />there is no need to add it to datanodeGroups. The temp group always runs a<br />single replica. If not set, the formal datanode's template is reused. |  |  |
 
 
 #### DatanodeRollingUpgrade
@@ -796,6 +796,7 @@ Most of the fields of MainContainerSpec are from 'corev1.Container'.
 
 _Appears in:_
 - [PodTemplateSpec](#podtemplatespec)
+- [TempDatanodeGroupSpec](#tempdatanodegroupspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -989,13 +990,13 @@ PodTemplateSpec defines the template for a pod of cluster.
 
 _Appears in:_
 - [ComponentSpec](#componentspec)
-- [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
 - [FrontendSpec](#frontendspec)
 - [GreptimeDBClusterSpec](#greptimedbclusterspec)
 - [GreptimeDBStandaloneSpec](#greptimedbstandalonespec)
 - [MetaSpec](#metaspec)
+- [TempDatanodeGroupSpec](#tempdatanodegroupspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1168,6 +1169,7 @@ Most of the fields in SlimPodSpec are copied from `corev1.PodSpec`.
 
 _Appears in:_
 - [PodTemplateSpec](#podtemplatespec)
+- [TempDatanodeGroupSpec](#tempdatanodegroupspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1258,6 +1260,40 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `secretName` _string_ | SecretName is the name of the secret that contains the TLS certificates.<br />The secret must be in the same namespace with the greptime resource.<br />The secret must contain keys named `tls.crt` and `tls.key`. |  |  |
+
+
+#### TempDatanodeGroupSpec
+
+
+
+TempDatanodeGroupSpec configures the temporary datanode group used by the
+Rotate rolling update policy. The group always runs a single replica.
+
+
+
+_Appears in:_
+- [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `annotations` _object (keys:string, values:string)_ | The annotations to be created to the pod. |  |  |
+| `labels` _object (keys:string, values:string)_ | The labels to be created to the pod. |  |  |
+| `main` _[MainContainerSpec](#maincontainerspec)_ | MainContainer defines the specification of the main container of the pod. |  |  |
+| `nodeSelector` _object (keys:string, values:string)_ | NodeSelector is a selector which must be true for the pod to fit on a node.<br />Selector which must match a node's labels for the pod to be scheduled on that node.<br />More info: `https://kubernetes.io/docs/concepts/configuration/assign-pod-node/`<br />NodeSelector field is from `corev1.PodSpec.NodeSelector`. |  |  |
+| `initContainers` _[Container](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#container-v1-core) array_ | List of initialization containers belonging to the pod.<br />Init containers are executed in order prior to containers being started. If any<br />init container fails, the pod is considered to have failed and is handled according<br />to its restartPolicy. The name for an init container or normal container must be<br />unique among all containers.<br />Init containers may not have Lifecycle actions, Readiness probes, Liveness probes, or Startup probes.<br />The resourceRequirements of an init container are taken into account during scheduling<br />by finding the highest request/limit for each resource type, and then using the max of<br />that value or the sum of the normal containers. Limits are applied to init containers<br />in a similar fashion.<br />Init containers cannot currently be added or removed.<br />Cannot be updated.<br />More info: `https://kubernetes.io/docs/concepts/workloads/pods/init-containers/`<br />InitContainers field is from `corev1.PodSpec.InitContainers`. |  |  |
+| `restartPolicy` _[RestartPolicy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#restartpolicy-v1-core)_ | Restart policy for all containers within the pod.<br />One of `Always`, `OnFailure`, `Never`.<br />Default to `Always`.<br />More info: `https://kubernetes.io/docs/concepts/workloads/pods/pod-lifecycle/#restart-policy`<br />RestartPolicy field is from `corev1.PodSpec.RestartPolicy`. |  |  |
+| `terminationGracePeriodSeconds` _integer_ | Optional duration in seconds the pod needs to terminate gracefully. May be decreased in delete request.<br />Value must be non-negative integer. The value zero indicates stop immediately via<br />the kill signal (no opportunity to shut down).<br />If this value is nil, the default grace period will be used instead.<br />The grace period is the duration in seconds after the processes running in the pod are sent<br />a termination signal and the time when the processes are forcibly halted with a kill signal.<br />Set this value longer than the expected cleanup time for your process.<br />Defaults to 30 seconds.<br />TerminationGracePeriodSeconds field is from `corev1.PodSpec.TerminationGracePeriodSeconds`. |  |  |
+| `activeDeadlineSeconds` _integer_ | Optional duration in seconds the pod may be active on the node relative to<br />StartTime before the system will actively try to mark it failed and kill associated containers.<br />Value must be a positive integer.<br />ActiveDeadlineSeconds field is from `corev1.PodSpec.ActiveDeadlineSeconds`. |  |  |
+| `dnsPolicy` _[DNSPolicy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#dnspolicy-v1-core)_ | Set DNS policy for the pod.<br />Defaults to `ClusterFirst`.<br />Valid values are `ClusterFirstWithHostNet`, `ClusterFirst`, `Default` or `None`.<br />DNS parameters given in DNSConfig will be merged with the policy selected with DNSPolicy.<br />To have DNS options set along with hostNetwork, you have to specify DNS policy<br />explicitly to `ClusterFirstWithHostNet`.<br />DNSPolicy field is from `corev1.PodSpec.DNSPolicy`. |  |  |
+| `serviceAccountName` _string_ | ServiceAccountName is the name of the ServiceAccount to use to run this pod.<br />More info: `https://kubernetes.io/docs/tasks/configure-pod-container/configure-service-account/`<br />ServiceAccountName field is from `corev1.PodSpec.ServiceAccountName`. |  |  |
+| `hostNetwork` _boolean_ | Host networking requested for this pod. Use the host's network namespace.<br />If this option is set, the ports that will be used must be specified.<br />Default to `false`.<br />HostNetwork field is from `corev1.PodSpec.HostNetwork`. |  |  |
+| `imagePullSecrets` _[LocalObjectReference](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#localobjectreference-v1-core) array_ | ImagePullSecrets is an optional list of references to secrets in the same namespace to use for pulling any of the images used by this PodSpec.<br />If specified, these secrets will be passed to individual puller implementations for them to use.<br />More info: `https://kubernetes.io/docs/concepts/containers/images#specifying-imagepullsecrets-on-a-pod`<br />ImagePullSecrets field is from `corev1.PodSpec.ImagePullSecrets`. |  |  |
+| `affinity` _[Affinity](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#affinity-v1-core)_ | If specified, the pod's scheduling constraints<br />Affinity field is from `corev1.PodSpec.Affinity`. |  |  |
+| `tolerations` _[Toleration](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#toleration-v1-core) array_ | If specified, the pod's tolerations. |  |  |
+| `schedulerName` _string_ | If specified, the pod will be dispatched by specified scheduler.<br />If not specified, the pod will be dispatched by default scheduler.<br />SchedulerName field is from `corev1.PodSpec.SchedulerName`. |  |  |
+| `additionalContainers` _[Container](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#container-v1-core) array_ | For most time, there is one main container in a pod(`frontend`/`meta`/`datanode`/`flownode`).<br />If specified, additional containers will be added to the pod as sidecar containers. |  |  |
+| `volumes` _[Volume](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#volume-v1-core) array_ | List of volumes that can be mounted by containers belonging to the pod. |  |  |
+| `securityContext` _[PodSecurityContext](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#podsecuritycontext-v1-core)_ | SecurityContext holds pod-level security attributes and common container settings. |  |  |
 
 
 #### TracingSpec

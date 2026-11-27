@@ -164,7 +164,7 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 					RollingUpdate: &DatanodeRollingUpdateSpec{
 						Enabled:   true,
 						Policy:    RollingUpdatePolicyRotate,
-						TempGroup: &PodTemplateSpec{},
+						TempGroup: &TempDatanodeGroupSpec{},
 					},
 				},
 			},

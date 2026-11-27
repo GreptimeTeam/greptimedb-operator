@@ -153,7 +153,7 @@ func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
 				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
 					Enabled:   true,
 					Policy:    v1alpha1.RollingUpdatePolicyRotate,
-					TempGroup: &v1alpha1.PodTemplateSpec{},
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
@@ -227,7 +227,7 @@ func TestAutoTempGroupSpec(t *testing.T) {
 				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
 					Enabled:   true,
 					Policy:    v1alpha1.RollingUpdatePolicyRotate,
-					TempGroup: &v1alpha1.PodTemplateSpec{},
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
@@ -282,11 +282,13 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
 					Enabled: true,
 					Policy:  v1alpha1.RollingUpdatePolicyRotate,
-					TempGroup: &v1alpha1.PodTemplateSpec{
-						MainContainer: &v1alpha1.MainContainerSpec{
-							Image: "greptime/greptimedb:temp",
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{
+						PodTemplateSpec: v1alpha1.PodTemplateSpec{
+							MainContainer: &v1alpha1.MainContainerSpec{
+								Image: "greptime/greptimedb:temp",
+							},
+							Annotations: map[string]string{"app": tempDatanodeGroupName},
 						},
-						Annotations: map[string]string{"app": tempDatanodeGroupName},
 					},
 				},
 			},
