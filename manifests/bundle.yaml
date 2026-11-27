@@ -16965,7 +16965,15 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
-                  rollingUpdate:
+                  rpcPort:
+                    format: int32
+                    maximum: 65535
+                    minimum: 0
+                    type: integer
+                  startNodeID:
+                    format: int32
+                    type: integer
+                  statefulSetRollingUpdate:
                     properties:
                       maxUnavailable:
                         anyOf:
@@ -16976,14 +16984,6 @@ spec:
                         format: int32
                         type: integer
                     type: object
-                  rpcPort:
-                    format: int32
-                    maximum: 65535
-                    minimum: 0
-                    type: integer
-                  startNodeID:
-                    format: int32
-                    type: integer
                   template:
                     properties:
                       activeDeadlineSeconds:

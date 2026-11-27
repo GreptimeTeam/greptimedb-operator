@@ -605,9 +605,10 @@ type FlownodeSpec struct {
 	// +optional
 	HTTPPort int32 `json:"httpPort,omitempty"`
 
-	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy.
+	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
+	// We always use the `RollingUpdate` strategy.
 	// +optional
-	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
+	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
 
 	// StartNodeID is the start node id of the flownode.
 	// +optional

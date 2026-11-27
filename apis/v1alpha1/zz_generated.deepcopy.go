@@ -360,8 +360,8 @@ func (in *FileStorage) DeepCopy() *FileStorage {
 func (in *FlownodeSpec) DeepCopyInto(out *FlownodeSpec) {
 	*out = *in
 	in.ComponentSpec.DeepCopyInto(&out.ComponentSpec)
-	if in.RollingUpdate != nil {
-		in, out := &in.RollingUpdate, &out.RollingUpdate
+	if in.StatefulSetRollingUpdate != nil {
+		in, out := &in.StatefulSetRollingUpdate, &out.StatefulSetRollingUpdate
 		*out = new(appsv1.RollingUpdateStatefulSetStrategy)
 		(*in).DeepCopyInto(*out)
 	}
