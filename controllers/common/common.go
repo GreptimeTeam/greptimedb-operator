@@ -18,6 +18,7 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"os"
 	"strings"
 	"time"
 
@@ -320,7 +321,21 @@ func AuditLogsPipelineName(namespace, name string) string {
 	return strings.Join([]string{namespace, name, "audit-logs"}, "-")
 }
 
+// metaHTTPServiceURLOverride is read once at startup and, when set, overrides the
+// metasrv HTTP service URL for every cluster the operator manages. It is a local
+// development aid (e.g. `make run` with a port-forward to the meta service); in
+// production the operator always talks to the in-cluster meta service.
+var metaHTTPServiceURLOverride = os.Getenv("GREPTIMEDB_META_HTTP_SERVICE_URL")
+
+// GetMetaHTTPServiceURL returns the base URL of the metasrv HTTP service. When
+// the operator runs out-of-cluster (e.g. `make run` for local development), the
+// in-cluster service DNS name is not resolvable; set
+// GREPTIMEDB_META_HTTP_SERVICE_URL (e.g. http://localhost:4000 with a
+// port-forward to the meta service) to override it.
 func GetMetaHTTPServiceURL(cluster *v1alpha1.GreptimeDBCluster) string {
+	if metaHTTPServiceURLOverride != "" {
+		return metaHTTPServiceURLOverride
+	}
 	return fmt.Sprintf("http://%s.%s:%d", ResourceName(cluster.GetName(), v1alpha1.MetaRoleKind), cluster.GetNamespace(), cluster.Spec.Meta.HTTPPort)
 }
 

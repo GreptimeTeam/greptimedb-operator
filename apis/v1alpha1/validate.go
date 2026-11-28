@@ -159,6 +159,10 @@ func (in *GreptimeDBCluster) validateDatanodeGroups() error {
 			return fmt.Errorf("the datanode group name must be specified")
 		}
 
+		if datanode.IsEnableRollingUpdate() {
+			return fmt.Errorf("datanode group %q: rollingUpdate.enabled is not supported for datanodeGroups yet", datanode.GetName())
+		}
+
 		if err := validateTomlConfig(datanode.GetConfig()); err != nil {
 			return fmt.Errorf("invalid datanode toml config: '%v'", err)
 		}
@@ -200,10 +204,34 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 		}
 	}
 
+	if in.GetDatanode().IsEnableRollingUpdate() && !in.hasObjectStorage() {
+		return fmt.Errorf("datanode.rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions")
+	}
+
+	if in.GetDatanode().GetRollingUpdatePolicy() == RollingUpdatePolicyRotate {
+		if !in.GetDatanode().IsEnableRollingUpdate() {
+			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.enabled to be true")
+		}
+		if !in.hasObjectStorage() {
+			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires object storage (spec.objectStorage) to migrate regions")
+		}
+		if in.GetDatanode().RollingUpdate == nil || in.GetDatanode().RollingUpdate.TempGroup == nil {
+			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.tempGroup to be configured")
+		}
+	}
+
 	if err := validateTomlConfig(in.GetDatanode().GetConfig()); err != nil {
 		return fmt.Errorf("invalid datanode toml config: '%v'", err)
 	}
 	return nil
+}
+
+// hasObjectStorage reports whether the cluster is configured with an object
+// storage provider (S3/OSS/GCS/AZBlob). Region migration requires object storage
+// so the target datanode can access region data.
+func (in *GreptimeDBCluster) hasObjectStorage() bool {
+	osp := in.GetObjectStorageProvider()
+	return osp != nil && osp.getSetObjectStorageCount() > 0
 }
 
 func (in *GreptimeDBCluster) validateFlownode() error {

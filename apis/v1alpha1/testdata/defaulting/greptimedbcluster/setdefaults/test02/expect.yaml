@@ -103,6 +103,6 @@ spec:
         storageRetainPolicy: Retain
         storageSize: 10Gi
     template: {}
-    rollingUpdate:
+    statefulSetRollingUpdate:
       maxUnavailable: 1
       partition: 0

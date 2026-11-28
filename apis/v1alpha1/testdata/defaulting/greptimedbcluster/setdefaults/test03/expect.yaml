@@ -104,7 +104,7 @@ spec:
     logging: {}
     tracing: {}
     template: {}
-    rollingUpdate:
+    statefulSetRollingUpdate:
       maxUnavailable: 1
       partition: 0
   monitoring:

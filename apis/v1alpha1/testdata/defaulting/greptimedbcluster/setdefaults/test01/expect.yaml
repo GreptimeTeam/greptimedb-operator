@@ -111,6 +111,6 @@ spec:
     template:
       main:
         image: greptime/greptimedb:latest
-    rollingUpdate:
+    statefulSetRollingUpdate:
       maxUnavailable: 1
       partition: 0

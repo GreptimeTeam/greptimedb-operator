@@ -1,0 +1,36 @@
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBCluster
+metadata:
+  name: cluster-with-drain-rotate
+spec:
+  base:
+    main:
+      # Datanode region migration requires GreptimeDB >= v1.4.0.
+      image: greptime/greptimedb:latest
+  frontend:
+    replicas: 1
+  meta:
+    replicas: 1
+    backendStorage:
+      etcd:
+        endpoints:
+          - "etcd.etcd-cluster.svc.cluster.local:2379"
+  datanode:
+    replicas: 3
+    rollingUpdate:
+      enabled: true
+      # Rotate migrates one datanode at a time into a temporary datanode group
+      # and rotates the regions across the nodes (N+1 rounds) during a rolling upgrade.
+      policy: rotate
+      tempGroup: {}
+      # The operator creates this temporary datanode group automatically; there
+      # is no need to list it in datanodeGroups. It always runs a single
+      # replica. Optionally override the pod template:
+      # main:
+      #   image: greptime/greptimedb:latest
+  objectStorage:
+    s3:
+      bucket: "greptimedb"
+      region: "ap-southeast-1"
+      secretName: "s3-credentials"
+      root: "cluster-with-drain-rotate-data"

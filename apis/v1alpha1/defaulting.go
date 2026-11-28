@@ -260,10 +260,10 @@ func (in *GreptimeDBCluster) defaultDatanode() *DatanodeSpec {
 			Logging:  &LoggingSpec{},
 			Tracing:  &TracingSpec{},
 		},
-		RPCPort:       DefaultRPCPort,
-		HTTPPort:      DefaultHTTPPort,
-		Storage:       defaultDatanodeStorage(),
-		RollingUpdate: defaultRollingUpdateForStatefulSet(),
+		RPCPort:                  DefaultRPCPort,
+		HTTPPort:                 DefaultHTTPPort,
+		Storage:                  defaultDatanodeStorage(),
+		StatefulSetRollingUpdate: defaultRollingUpdateForStatefulSet(),
 	}
 
 	if in.GetDatanode().GetReplicas() == nil {

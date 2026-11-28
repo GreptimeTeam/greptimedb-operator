@@ -174,7 +174,7 @@ spec:
       onlyLogToStdout: false
       persistentWithData: false
     tracing: {}
-    rollingUpdate:
+    statefulSetRollingUpdate:
       maxUnavailable: 25%
       partition: 1
     template:
