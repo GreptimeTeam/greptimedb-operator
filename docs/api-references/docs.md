@@ -203,7 +203,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
 | `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. Rotate deletes<br />the temp group after draining its leaders, so cleaning up the temp group's<br />follower replicas requires meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
-| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. This is required when policy is rotate; its pod template defaults<br />to the formal datanode's template and can be overridden per-field. |  |  |
+| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. It is optional and may be omitted; its pod template and file<br />storage default to the formal datanode's and can be overridden per-field. |  |  |
 
 
 #### DatanodeRollingUpgrade
@@ -1114,6 +1114,7 @@ _Appears in:_
 | `PrepareTemp` | RollingUpgradePhasePrepareTemp means the operator is waiting for the<br />auto-generated temp datanode group to become ready before starting the<br />first drain.<br /> |
 | `Drain` | RollingUpgradePhaseDrain means the current datanode's leader regions are<br />being migrated to the next node.<br /> |
 | `Upgrade` | RollingUpgradePhaseUpgrade means the current datanode has been drained and<br />is being restarted with the new version.<br /> |
+| `Cleanup` | RollingUpgradePhaseCleanup means the temp group has been drained and its<br />resources are being deleted.<br /> |
 
 
 #### S3Storage
@@ -1294,7 +1295,7 @@ _Appears in:_
 | `additionalContainers` _[Container](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#container-v1-core) array_ | For most time, there is one main container in a pod(`frontend`/`meta`/`datanode`/`flownode`).<br />If specified, additional containers will be added to the pod as sidecar containers. |  |  |
 | `volumes` _[Volume](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#volume-v1-core) array_ | List of volumes that can be mounted by containers belonging to the pod. |  |  |
 | `securityContext` _[PodSecurityContext](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#podsecuritycontext-v1-core)_ | SecurityContext holds pod-level security attributes and common container settings. |  |  |
-| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the file storage of the temporary datanode. If not<br />set, the formal datanode's file storage is reused. |  |  |
+| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the file storage of the temporary datanode. If not<br />set, the formal datanode's file storage is reused. The temp group's PVCs<br />are always deleted after the rolling upgrade completes, so<br />storageRetainPolicy is ignored. |  |  |
 
 
 #### TracingSpec

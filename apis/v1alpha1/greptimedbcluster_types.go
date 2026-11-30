@@ -468,8 +468,8 @@ type DatanodeRollingUpdateSpec struct {
 	// TempGroup configures the temporary datanode group used by the Rotate policy.
 	// The operator creates and manages the temp group automatically and there is
 	// no need to add it to datanodeGroups. The temp group always runs a single
-	// replica. This is required when policy is rotate; its pod template defaults
-	// to the formal datanode's template and can be overridden per-field.
+	// replica. It is optional and may be omitted; its pod template and file
+	// storage default to the formal datanode's and can be overridden per-field.
 	// +optional
 	TempGroup *TempDatanodeGroupSpec `json:"tempGroup,omitempty"`
 }
@@ -480,7 +480,9 @@ type TempDatanodeGroupSpec struct {
 	PodTemplateSpec `json:",inline"`
 
 	// FileStorage configures the file storage of the temporary datanode. If not
-	// set, the formal datanode's file storage is reused.
+	// set, the formal datanode's file storage is reused. The temp group's PVCs
+	// are always deleted after the rolling upgrade completes, so
+	// storageRetainPolicy is ignored.
 	// +optional
 	FileStorage *FileStorage `json:"fs,omitempty"`
 }
@@ -1141,6 +1143,10 @@ const (
 	// RollingUpgradePhaseUpgrade means the current datanode has been drained and
 	// is being restarted with the new version.
 	RollingUpgradePhaseUpgrade RollingUpgradePhase = "Upgrade"
+
+	// RollingUpgradePhaseCleanup means the temp group has been drained and its
+	// resources are being deleted.
+	RollingUpgradePhaseCleanup RollingUpgradePhase = "Cleanup"
 )
 
 // DatanodeRollingUpgrade tracks the progress of a Rotate-policy rolling upgrade.

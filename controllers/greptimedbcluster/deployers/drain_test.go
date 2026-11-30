@@ -367,6 +367,108 @@ func TestAutoTempGroupSpecStorageOverride(t *testing.T) {
 	}
 }
 
+func TestAutoTempGroupSpecStoragePointerOverride(t *testing.T) {
+	newCluster := func(formal, temp *v1alpha1.FileStorage) *v1alpha1.GreptimeDBCluster {
+		cluster := &v1alpha1.GreptimeDBCluster{
+			Spec: v1alpha1.GreptimeDBClusterSpec{
+				Datanode: &v1alpha1.DatanodeSpec{
+					ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+					Storage: &v1alpha1.DatanodeStorageSpec{
+						FileStorage: formal,
+					},
+					RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+						Enabled: true,
+						Policy:  v1alpha1.RollingUpdatePolicyRotate,
+						TempGroup: &v1alpha1.TempDatanodeGroupSpec{
+							FileStorage: temp,
+						},
+					},
+				},
+			},
+		}
+		cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+			Ordinal: 2,
+			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+		}
+		return cluster
+	}
+
+	t.Run("useEmptyDir false overrides formal true", func(t *testing.T) {
+		cluster := newCluster(
+			&v1alpha1.FileStorage{Name: "datanode", UseEmptyDir: ptr.To(true)},
+			&v1alpha1.FileStorage{UseEmptyDir: ptr.To(false)},
+		)
+		temp := autoTempGroupSpec(cluster)
+		if temp == nil || temp.Storage == nil || temp.Storage.FileStorage == nil {
+			t.Fatal("temp group storage is nil")
+		}
+		if temp.Storage.FileStorage.IsUseEmptyDir() {
+			t.Fatal("temp group useEmptyDir = true, want false (explicit override)")
+		}
+	})
+
+	t.Run("storageClassName empty overrides formal value", func(t *testing.T) {
+		cluster := newCluster(
+			&v1alpha1.FileStorage{Name: "datanode", StorageClassName: ptr.To("fast")},
+			&v1alpha1.FileStorage{StorageClassName: ptr.To("")},
+		)
+		temp := autoTempGroupSpec(cluster)
+		if temp == nil || temp.Storage == nil || temp.Storage.FileStorage == nil {
+			t.Fatal("temp group storage is nil")
+		}
+		if temp.Storage.FileStorage.StorageClassName == nil || *temp.Storage.FileStorage.StorageClassName != "" {
+			t.Fatalf("temp group storageClassName = %v, want empty string (explicit override)", temp.Storage.FileStorage.StorageClassName)
+		}
+	})
+}
+
+func TestGeneratePVCsSkipsOnlyDatanodeClaimForEmptyDir(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					FileStorage: &v1alpha1.FileStorage{
+						Name:        "datanode",
+						UseEmptyDir: ptr.To(true),
+					},
+				},
+			},
+			WALProvider: &v1alpha1.WALProviderSpec{
+				RaftEngineWAL: &v1alpha1.RaftEngineWAL{
+					FileStorage: &v1alpha1.FileStorage{Name: "wal", StorageSize: "10Gi"},
+				},
+			},
+			ObjectStorageProvider: &v1alpha1.ObjectStorageProviderSpec{
+				Cache: &v1alpha1.CacheStorage{
+					FileStorage: &v1alpha1.FileStorage{Name: "cache", StorageSize: "10Gi"},
+				},
+			},
+		},
+	}
+
+	b := &datanodeBuilder{CommonBuilder: &CommonBuilder{Cluster: cluster}}
+	claims := b.generatePVCs(cluster.GetDatanode())
+
+	if len(claims) != 2 {
+		t.Fatalf("expected 2 claims (WAL + cache) with emptyDir data, got %d", len(claims))
+	}
+	names := map[string]bool{}
+	for _, c := range claims {
+		names[c.Name] = true
+	}
+	if names["datanode"] {
+		t.Fatal("datanode claim should be skipped when useEmptyDir is true")
+	}
+	if !names["wal"] {
+		t.Fatal("WAL claim should still be created when the datanode data uses emptyDir")
+	}
+	if !names["cache"] {
+		t.Fatal("cache claim should still be created when the datanode data uses emptyDir")
+	}
+}
+
 func TestIsOldPodRestartIgnoresDefaultedFieldRefAPIVersion(t *testing.T) {
 	makeSts := func(fieldRefAPIVersion string) *appsv1.StatefulSet {
 		return &appsv1.StatefulSet{
@@ -420,6 +522,7 @@ func TestRollingUpgradePartition(t *testing.T) {
 		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseUpgrade}, want: ptr.To(int32(2))},
 		{name: "drain ordinal 0", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 0, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(1))},
 		{name: "temp phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(0))},
+		{name: "cleanup phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseCleanup}, want: ptr.To(int32(0))},
 	}
 
 	for _, tt := range tests {
