@@ -45,10 +45,26 @@ func (in *GreptimeDBCluster) SetDefaults() error {
 		return err
 	}
 
+	// Default the Rotate policy's temp group so it can be omitted in the CR.
+	in.defaultRollingUpdateTempGroup()
+
 	// Set the default config merge strategy to ConfigMergeStrategyInjectedDataFirst.
 	in.Spec.ConfigMergeStrategy = ConfigMergeStrategyInjectedDataFirst
 
 	return nil
+}
+
+// defaultRollingUpdateTempGroup defaults the temp group for the Rotate policy.
+// The temp group always runs a single replica and inherits the formal datanode
+// template, so an empty tempGroup is a valid configuration.
+func (in *GreptimeDBCluster) defaultRollingUpdateTempGroup() {
+	dn := in.GetDatanode()
+	if dn == nil || dn.RollingUpdate == nil || !dn.RollingUpdate.Enabled {
+		return
+	}
+	if dn.RollingUpdate.Policy == RollingUpdatePolicyRotate && dn.RollingUpdate.TempGroup == nil {
+		dn.RollingUpdate.TempGroup = &TempDatanodeGroupSpec{}
+	}
 }
 
 // We need to execute another merge operation for slice struct because mergo still don't support to merge Slice without override(https://github.com/darccio/mergo/issues/233).

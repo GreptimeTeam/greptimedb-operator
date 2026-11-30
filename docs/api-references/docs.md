@@ -317,6 +317,7 @@ _Appears in:_
 - [CacheStorage](#cachestorage)
 - [DatanodeStorageSpec](#datanodestoragespec)
 - [RaftEngineWAL](#raftenginewal)
+- [TempDatanodeGroupSpec](#tempdatanodegroupspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
@@ -1293,6 +1294,7 @@ _Appears in:_
 | `additionalContainers` _[Container](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#container-v1-core) array_ | For most time, there is one main container in a pod(`frontend`/`meta`/`datanode`/`flownode`).<br />If specified, additional containers will be added to the pod as sidecar containers. |  |  |
 | `volumes` _[Volume](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#volume-v1-core) array_ | List of volumes that can be mounted by containers belonging to the pod. |  |  |
 | `securityContext` _[PodSecurityContext](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#podsecuritycontext-v1-core)_ | SecurityContext holds pod-level security attributes and common container settings. |  |  |
+| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the file storage of the temporary datanode. If not<br />set, the formal datanode's file storage is reused. |  |  |
 
 
 #### TracingSpec

@@ -318,6 +318,55 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 	}
 }
 
+func TestAutoTempGroupSpecStorageOverride(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					DataHome: "/data/greptimedb",
+					FileStorage: &v1alpha1.FileStorage{
+						Name:                "datanode",
+						StorageSize:         "10Gi",
+						MountPath:           "/data/greptimedb",
+						StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
+					},
+				},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled: true,
+					Policy:  v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{
+						FileStorage: &v1alpha1.FileStorage{
+							StorageSize: "5Gi",
+						},
+					},
+				},
+			},
+		},
+	}
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 2,
+		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+	}
+
+	temp := autoTempGroupSpec(cluster)
+	if temp == nil {
+		t.Fatal("autoTempGroupSpec() = nil, want temp group")
+	}
+	if temp.Storage == nil || temp.Storage.FileStorage == nil {
+		t.Fatal("temp group storage is nil")
+	}
+	if temp.Storage.FileStorage.StorageSize != "5Gi" {
+		t.Fatalf("temp group storage size = %q, want 5Gi", temp.Storage.FileStorage.StorageSize)
+	}
+	if temp.Storage.FileStorage.Name != "datanode" {
+		t.Fatalf("temp group storage name = %q, want datanode (inherited from formal storage)", temp.Storage.FileStorage.Name)
+	}
+	if temp.Storage.DataHome != "/data/greptimedb" {
+		t.Fatalf("temp group data home = %q, want /data/greptimedb (inherited from formal storage)", temp.Storage.DataHome)
+	}
+}
+
 func TestIsOldPodRestartIgnoresDefaultedFieldRefAPIVersion(t *testing.T) {
 	makeSts := func(fieldRefAPIVersion string) *appsv1.StatefulSet {
 		return &appsv1.StatefulSet{

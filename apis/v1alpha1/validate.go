@@ -204,6 +204,8 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 		}
 	}
 
+	// Both scatter and rotate migrate leader regions and therefore require object
+	// storage.
 	if in.GetDatanode().IsEnableRollingUpdate() && !in.hasObjectStorage() {
 		return fmt.Errorf("datanode.rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions")
 	}
@@ -211,12 +213,6 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 	if in.GetDatanode().GetRollingUpdatePolicy() == RollingUpdatePolicyRotate {
 		if !in.GetDatanode().IsEnableRollingUpdate() {
 			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.enabled to be true")
-		}
-		if !in.hasObjectStorage() {
-			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires object storage (spec.objectStorage) to migrate regions")
-		}
-		if in.GetDatanode().RollingUpdate == nil || in.GetDatanode().RollingUpdate.TempGroup == nil {
-			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.tempGroup to be configured")
 		}
 	}
 

@@ -844,8 +844,18 @@ func (d *DatanodeDeployer) deleteTempGroup(ctx context.Context, cluster *v1alpha
 		}
 	}
 
-	// Clean up the temp datanode's PVCs as well.
-	return d.deleteStorage(ctx, cluster.Namespace, tempName, common.FileStorageTypeDatanode)
+	// Clean up the temp datanode's PVCs as well. The temp group inherits the
+	// cluster-level WAL and cache storage, so those PVCs must be cleaned up too.
+	for _, fsType := range []common.FileStorageType{
+		common.FileStorageTypeDatanode,
+		common.FileStorageTypeWAL,
+		common.FileStorageTypeCache,
+	} {
+		if err := d.deleteStorage(ctx, cluster.Namespace, tempName, fsType); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // rotateTargetNodeID returns the drain target for the given formal ordinal. The
@@ -1074,6 +1084,19 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 		// Merge the temp group template over the formal datanode template so only
 		// the fields to override (e.g. image, resources, annotations) need to be set.
 		_ = mergo.Merge(spec.Template, &tempGroup.PodTemplateSpec, mergo.WithOverride)
+
+		if tempGroup.FileStorage != nil {
+			if spec.Storage == nil {
+				spec.Storage = &v1alpha1.DatanodeStorageSpec{}
+			}
+			if spec.Storage.FileStorage == nil {
+				spec.Storage.FileStorage = &v1alpha1.FileStorage{}
+			}
+			// Merge the temp group file storage over the formal datanode file
+			// storage so only the fields to override (e.g. storage size, class,
+			// retain policy) need to be set.
+			_ = mergo.Merge(spec.Storage.FileStorage, tempGroup.FileStorage, mergo.WithOverride)
+		}
 	}
 	return spec
 }

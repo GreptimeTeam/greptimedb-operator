@@ -4567,6 +4567,33 @@ spec:
                             type: object
                           dnsPolicy:
                             type: string
+                          fs:
+                            properties:
+                              annotations:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                              labels:
+                                additionalProperties:
+                                  type: string
+                                type: object
+                              mountPath:
+                                type: string
+                              name:
+                                type: string
+                              storageClassName:
+                                type: string
+                              storageRetainPolicy:
+                                enum:
+                                - Retain
+                                - Delete
+                                type: string
+                              storageSize:
+                                pattern: (^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$)
+                                type: string
+                              useEmptyDir:
+                                type: boolean
+                            type: object
                           hostNetwork:
                             type: boolean
                           imagePullSecrets:
@@ -11335,6 +11362,33 @@ spec:
                               type: object
                             dnsPolicy:
                               type: string
+                            fs:
+                              properties:
+                                annotations:
+                                  additionalProperties:
+                                    type: string
+                                  type: object
+                                labels:
+                                  additionalProperties:
+                                    type: string
+                                  type: object
+                                mountPath:
+                                  type: string
+                                name:
+                                  type: string
+                                storageClassName:
+                                  type: string
+                                storageRetainPolicy:
+                                  enum:
+                                  - Retain
+                                  - Delete
+                                  type: string
+                                storageSize:
+                                  pattern: (^([+-]?[0-9.]+)([eEinumkKMGTP]*[-+]?[0-9]*)$)
+                                  type: string
+                                useEmptyDir:
+                                  type: boolean
+                              type: object
                             hostNetwork:
                               type: boolean
                             imagePullSecrets:

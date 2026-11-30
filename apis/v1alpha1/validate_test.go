@@ -179,11 +179,11 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 		}
 	})
 
-	t.Run("rotate without temp group", func(t *testing.T) {
+	t.Run("rotate without temp group is allowed (defaulted later)", func(t *testing.T) {
 		cluster := base()
 		cluster.Spec.Datanode.RollingUpdate.TempGroup = nil
-		if err := cluster.Validate(); err == nil {
-			t.Fatal("expected validation error, got nil")
+		if err := cluster.Validate(); err != nil {
+			t.Fatalf("expected no error (temp group is defaulted), got %v", err)
 		}
 	})
 

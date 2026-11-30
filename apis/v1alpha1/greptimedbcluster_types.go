@@ -478,6 +478,11 @@ type DatanodeRollingUpdateSpec struct {
 // Rotate rolling update policy. The group always runs a single replica.
 type TempDatanodeGroupSpec struct {
 	PodTemplateSpec `json:",inline"`
+
+	// FileStorage configures the file storage of the temporary datanode. If not
+	// set, the formal datanode's file storage is reused.
+	// +optional
+	FileStorage *FileStorage `json:"fs,omitempty"`
 }
 
 // DatanodeSpec is the specification for datanode component.
