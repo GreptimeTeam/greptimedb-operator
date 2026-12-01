@@ -426,8 +426,10 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 	// A 4xx response (other than the 404 already handled above) is a permanent
 	// client error such as 400 bad request or 403 forbidden. Retrying will not
 	// help, so wrap it with a sentinel that the caller surfaces instead of
-	// treating it as a transient failure.
-	if resp.statusCode >= http.StatusBadRequest && resp.statusCode < http.StatusInternalServerError {
+	// treating it as a transient failure. 408 Request Timeout and 429 Too Many
+	// Requests are retryable and stay on the transient path below.
+	if resp.statusCode >= http.StatusBadRequest && resp.statusCode < http.StatusInternalServerError &&
+		resp.statusCode != http.StatusRequestTimeout && resp.statusCode != http.StatusTooManyRequests {
 		return fmt.Errorf("%w: %s failed with status %d: %s", ErrDatanodeDrainRejected, action, resp.statusCode, msg)
 	}
 

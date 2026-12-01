@@ -959,12 +959,38 @@ func TestRetryDrain(t *testing.T) {
 		cluster := newCluster()
 		cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
 		d := newDeployer(cluster)
-		if d.drainRetryAllowed(cluster) {
-			t.Fatal("drainRetryAllowed() = true, want false before the deadline")
+		if got := d.drainRetryDelay(cluster); got <= 0 {
+			t.Fatalf("drainRetryDelay() = %s, want > 0 before the deadline", got)
 		}
 		cluster.Status.Datanode.DrainRetryAt = nil
-		if !d.drainRetryAllowed(cluster) {
-			t.Fatal("drainRetryAllowed() = false, want true when no deadline is set")
+		if got := d.drainRetryDelay(cluster); got != 0 {
+			t.Fatalf("drainRetryDelay() = %s, want 0 when no deadline is set", got)
+		}
+	})
+
+	t.Run("deadline survives a JSON round-trip without shrinking", func(t *testing.T) {
+		cluster := newCluster()
+		d := newDeployer(cluster)
+		before := time.Now()
+		if err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed); err == nil {
+			t.Fatal("retryDrain() error = nil, want *deployer.RetryError")
+		}
+
+		// metav1.Time drops fractional seconds on JSON serialization, so verify
+		// the round-tripped deadline is not earlier than before + base delay.
+		data, err := json.Marshal(cluster.Status.Datanode)
+		if err != nil {
+			t.Fatalf("json.Marshal() error = %v", err)
+		}
+		var roundTripped v1alpha1.DatanodeStatus
+		if err := json.Unmarshal(data, &roundTripped); err != nil {
+			t.Fatalf("json.Unmarshal() error = %v", err)
+		}
+		if roundTripped.DrainRetryAt == nil {
+			t.Fatal("round-tripped DrainRetryAt is nil")
+		}
+		if want := before.Add(common.DrainRetryFailedBase); roundTripped.DrainRetryAt.Time.Before(want) {
+			t.Fatalf("round-tripped deadline %v is earlier than %v", roundTripped.DrainRetryAt.Time, want)
 		}
 	})
 
@@ -1011,5 +1037,45 @@ func TestDrainNodeFailedWrapsRetryError(t *testing.T) {
 	}
 	if retryErr.After != common.DrainRetryFailedBase {
 		t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryFailedBase)
+	}
+}
+
+func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// A tracked procedure forces the poll path; the deadline must gate it too.
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1"}}}
+
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if drained {
+		t.Fatal("drainNode() drained = true, want false")
+	}
+	var retryErr *deployer.RetryError
+	if !errors.As(err, &retryErr) {
+		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+	}
+	if retryErr.After <= 0 {
+		t.Fatalf("retryErr.After = %s, want > 0", retryErr.After)
+	}
+	if calls != 0 {
+		t.Fatalf("metasrv calls = %d, want 0 before the deadline", calls)
 	}
 }

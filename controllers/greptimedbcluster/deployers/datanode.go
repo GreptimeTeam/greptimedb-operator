@@ -362,7 +362,11 @@ func (d *DatanodeDeployer) retryDrain(ctx context.Context, cluster *v1alpha1.Gre
 
 	cluster.Status.Datanode.DrainFailures++
 	after := common.DrainRetryDelay(cluster.Status.Datanode.DrainFailures, class)
-	retryAt := metav1.NewTime(time.Now().Add(after))
+
+	// metav1.Time truncates fractional seconds on JSON serialization, so round
+	// the deadline up to the next whole second. Otherwise a short delay such as
+	// one second could be persisted as almost nothing (e.g. now+.9s -> now).
+	retryAt := metav1.NewTime(time.Now().Add(after).Truncate(time.Second).Add(time.Second))
 	cluster.Status.Datanode.DrainRetryAt = &retryAt
 
 	klog.Warningf("Drain failed for cluster %s/%s; will retry after %s (failures=%d): %v",
@@ -380,18 +384,24 @@ func (d *DatanodeDeployer) retryDrain(ctx context.Context, cluster *v1alpha1.Gre
 	return &deployer.RetryError{After: after, Cause: err}
 }
 
-// drainRetryAllowed reports whether a drain retry may proceed now, based on the
-// persisted DrainRetryAt deadline. It returns true when no deadline is set.
-func (d *DatanodeDeployer) drainRetryAllowed(cluster *v1alpha1.GreptimeDBCluster) bool {
+// drainRetryDelay returns the remaining time until the next drain retry is
+// allowed, or zero when the deadline has passed or is not set.
+func (d *DatanodeDeployer) drainRetryDelay(cluster *v1alpha1.GreptimeDBCluster) time.Duration {
 	retryAt := cluster.Status.Datanode.DrainRetryAt
-	return retryAt == nil || !retryAt.After(time.Now())
+	if retryAt == nil {
+		return 0
+	}
+	if remaining := time.Until(retryAt.Time); remaining > 0 {
+		return remaining
+	}
+	return 0
 }
 
 // markDatanodeSchedulable marks a datanode schedulable, honoring the drain retry
 // deadline and applying the drain backoff on transient failures.
 func (d *DatanodeDeployer) markDatanodeSchedulable(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) error {
-	if !d.drainRetryAllowed(cluster) {
-		return deployer.ErrDrainInProgress
+	if remaining := d.drainRetryDelay(cluster); remaining > 0 {
+		return &deployer.RetryError{After: remaining}
 	}
 	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
 		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
@@ -513,12 +523,15 @@ func (d *DatanodeDeployer) drainScaleDownPods(ctx context.Context, cluster *v1al
 //   - (false, nil) when a drain is still in progress,
 //   - (false, err) on failure.
 func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, tracker *drainTracker, nodeID uint64, targetNodeID *uint64) (bool, error) {
+	// Honor the retry deadline before any metasrv call, whether submitting a
+	// fresh drain or polling a tracked procedure. Requeue for the remaining
+	// delay rather than polling every fixed interval.
+	if remaining := d.drainRetryDelay(cluster); remaining > 0 {
+		return false, &deployer.RetryError{After: remaining}
+	}
+
 	proc, ok := tracker.get(nodeID)
 	if !ok || proc.procedureID == "" {
-		// A previous failure set a retry deadline; do not resubmit before it.
-		if !d.drainRetryAllowed(cluster) {
-			return false, nil
-		}
 		id, err := common.SubmitDatanodeDrain(ctx, metaURL, nodeID, targetNodeID)
 		if err != nil {
 			if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {

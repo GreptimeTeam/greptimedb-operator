@@ -198,11 +198,29 @@ func TestClassifyDrainError(t *testing.T) {
 }
 
 func TestMetasrvErrorFromResponseRejected(t *testing.T) {
-	resp := &httpResponse{
-		statusCode: http.StatusForbidden,
-		body:       []byte(`{"code":1003,"error":"permission denied"}`),
+	for _, code := range []int{http.StatusBadRequest, http.StatusForbidden} {
+		resp := &httpResponse{
+			statusCode: code,
+			body:       []byte(`{"code":1003,"error":"bad request"}`),
+		}
+		if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRejected) {
+			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want ErrDatanodeDrainRejected", code, err)
+		}
 	}
-	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRejected) {
-		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRejected", err)
+}
+
+func TestMetasrvErrorFromResponseRetryable4xx(t *testing.T) {
+	for _, code := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests} {
+		resp := &httpResponse{
+			statusCode: code,
+			body:       []byte(`{"error":"retry later"}`),
+		}
+		err := metasrvErrorFromResponse(resp, "drain datanode")
+		if errors.Is(err, ErrDatanodeDrainRejected) {
+			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want not ErrDatanodeDrainRejected", code, err)
+		}
+		if ClassifyDrainError(err) != DrainErrorTransient {
+			t.Fatalf("ClassifyDrainError() for status %d = %v, want DrainErrorTransient", code, ClassifyDrainError(err))
+		}
 	}
 }
