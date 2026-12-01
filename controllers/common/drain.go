@@ -74,6 +74,12 @@ var (
 	// terminal failure state (Failed or Poisoned) and must be resubmitted.
 	ErrDatanodeDrainFailed = errors.New("datanode drain procedure failed")
 
+	// ErrDatanodeDrainRejected indicates metasrv rejected the request with a
+	// permanent 4xx error (e.g. 400 bad request, 403 forbidden). Retrying will
+	// not help, so the error is surfaced instead of being classified as a
+	// transient failure.
+	ErrDatanodeDrainRejected = errors.New("metasrv rejected the drain request")
+
 	// metaHTTPClient is shared by every metasrv admin API call. It carries a
 	// timeout so a stuck request cannot block a reconcile forever.
 	metaHTTPClient = &http.Client{Timeout: metaHTTPServiceTimeout}
@@ -95,6 +101,9 @@ const (
 	DrainErrorRunning
 	// DrainErrorUnsupported means the metasrv does not expose the drain API.
 	DrainErrorUnsupported
+	// DrainErrorRejected is a permanent metasrv rejection (a 4xx response other
+	// than 404/1006); it should be surfaced rather than retried.
+	DrainErrorRejected
 )
 
 // ClassifyDrainError reports the class of a drain error. Errors that do not
@@ -111,6 +120,8 @@ func ClassifyDrainError(err error) DrainErrorClass {
 		return DrainErrorRunning
 	case errors.Is(err, ErrDatanodeDrainFailed):
 		return DrainErrorFailed
+	case errors.Is(err, ErrDatanodeDrainRejected):
+		return DrainErrorRejected
 	default:
 		return DrainErrorTransient
 	}
@@ -411,5 +422,14 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 	if msg == "" {
 		msg = http.StatusText(resp.statusCode)
 	}
+
+	// A 4xx response (other than the 404 already handled above) is a permanent
+	// client error such as 400 bad request or 403 forbidden. Retrying will not
+	// help, so wrap it with a sentinel that the caller surfaces instead of
+	// treating it as a transient failure.
+	if resp.statusCode >= http.StatusBadRequest && resp.statusCode < http.StatusInternalServerError {
+		return fmt.Errorf("%w: %s failed with status %d: %s", ErrDatanodeDrainRejected, action, resp.statusCode, msg)
+	}
+
 	return fmt.Errorf("%s failed with status %d: %s", action, resp.statusCode, msg)
 }

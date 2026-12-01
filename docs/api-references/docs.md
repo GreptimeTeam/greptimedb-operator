@@ -267,6 +267,7 @@ _Appears in:_
 | `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the datanode. |  |  |
 | `draining` _[DatanodeDrainStatus](#datanodedrainstatus) array_ | Draining lists the datanodes that are currently being drained to be<br />removed from the cluster. |  |  |
 | `drainFailures` _integer_ | DrainFailures counts consecutive drain failures for the current drain<br />operation. It drives the retry backoff and is persisted so the backoff<br />survives an operator restart. It resets to zero once a node drains. |  |  |
+| `drainRetryAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#time-v1-meta)_ | DrainRetryAt is the earliest time the next drain submission is allowed.<br />It is persisted so the backoff deadline survives an operator restart and<br />holds even when a status write immediately re-enqueues the cluster. |  |  |
 | `rollingUpgrade` _[DatanodeRollingUpgrade](#datanoderollingupgrade)_ | RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
 
 

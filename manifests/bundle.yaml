@@ -34938,6 +34938,9 @@ spec:
                   drainFailures:
                     format: int32
                     type: integer
+                  drainRetryAt:
+                    format: date-time
+                    type: string
                   draining:
                     items:
                       properties:

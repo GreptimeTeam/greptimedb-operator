@@ -882,7 +882,11 @@ func TestRetryDrain(t *testing.T) {
 		return &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	}
 	newDeployer := func(cluster *v1alpha1.GreptimeDBCluster) *DatanodeDeployer {
-		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(cluster).
+			WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+			Build()
 		return &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
 	}
 
@@ -912,28 +916,62 @@ func TestRetryDrain(t *testing.T) {
 		}
 	})
 
-	t.Run("counter continues from persisted status (restart-safe)", func(t *testing.T) {
+	t.Run("counter and deadline persist across a new deployer (restart-safe)", func(t *testing.T) {
 		cluster := newCluster()
 		cluster.Status.Datanode.DrainFailures = 2
 		d := newDeployer(cluster)
+
 		err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed)
 		var retryErr *deployer.RetryError
 		if !errors.As(err, &retryErr) {
 			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
 		}
-		want := common.DrainRetryDelay(3, common.DrainErrorFailed)
-		if retryErr.After != want {
-			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, want)
+		if retryErr.After != common.DrainRetryDelay(3, common.DrainErrorFailed) {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryDelay(3, common.DrainErrorFailed))
 		}
-		if cluster.Status.Datanode.DrainFailures != 3 {
-			t.Fatalf("DrainFailures = %d, want 3", cluster.Status.Datanode.DrainFailures)
+
+		// Fetch the persisted state into a fresh object rather than trusting the
+		// in-memory cluster.
+		got := new(v1alpha1.GreptimeDBCluster)
+		if err := d.Get(context.Background(), client.ObjectKeyFromObject(cluster), got); err != nil {
+			t.Fatalf("Get() error = %v", err)
+		}
+		if got.Status.Datanode.DrainFailures != 3 {
+			t.Fatalf("persisted DrainFailures = %d, want 3", got.Status.Datanode.DrainFailures)
+		}
+		if got.Status.Datanode.DrainRetryAt == nil {
+			t.Fatal("persisted DrainRetryAt is nil")
+		}
+
+		// A fresh deployer (simulating a restart) must continue from the
+		// persisted counter.
+		d2 := newDeployer(got)
+		err = d2.retryDrain(context.Background(), got, common.ErrDatanodeDrainFailed)
+		if !errors.As(err, &retryErr) {
+			t.Fatalf("retryDrain() after restart = %v, want *deployer.RetryError", err)
+		}
+		if retryErr.After != common.DrainRetryDelay(4, common.DrainErrorFailed) {
+			t.Fatalf("retryErr.After after restart = %s, want %s", retryErr.After, common.DrainRetryDelay(4, common.DrainErrorFailed))
+		}
+	})
+
+	t.Run("retry deadline gates the next attempt", func(t *testing.T) {
+		cluster := newCluster()
+		cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
+		d := newDeployer(cluster)
+		if d.drainRetryAllowed(cluster) {
+			t.Fatal("drainRetryAllowed() = true, want false before the deadline")
+		}
+		cluster.Status.Datanode.DrainRetryAt = nil
+		if !d.drainRetryAllowed(cluster) {
+			t.Fatal("drainRetryAllowed() = false, want true when no deadline is set")
 		}
 	})
 
 	t.Run("non-retryable errors pass through unchanged", func(t *testing.T) {
 		cluster := newCluster()
 		d := newDeployer(cluster)
-		for _, in := range []error{nil, common.ErrDatanodeDrainUnsupported, common.ErrDatanodeDrainRunning, deployer.ErrDrainInProgress} {
+		for _, in := range []error{nil, common.ErrDatanodeDrainUnsupported, common.ErrDatanodeDrainRunning, common.ErrDatanodeDrainRejected, deployer.ErrDrainInProgress} {
 			if got := d.retryDrain(context.Background(), cluster, in); got != in {
 				t.Fatalf("retryDrain(%v) = %v, want unchanged", in, got)
 			}
@@ -952,7 +990,11 @@ func TestDrainNodeFailedWrapsRetryError(t *testing.T) {
 	_ = v1alpha1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
-	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
 	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1"}}}
 

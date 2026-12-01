@@ -1180,6 +1180,12 @@ type DatanodeStatus struct {
 	// +optional
 	DrainFailures int32 `json:"drainFailures,omitempty"`
 
+	// DrainRetryAt is the earliest time the next drain submission is allowed.
+	// It is persisted so the backoff deadline survives an operator restart and
+	// holds even when a status write immediately re-enqueues the cluster.
+	// +optional
+	DrainRetryAt *metav1.Time `json:"drainRetryAt,omitempty"`
+
 	// RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is
 	// set while a rolling upgrade with a temp datanode group is in progress.
 	// +optional

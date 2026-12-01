@@ -185,6 +185,7 @@ func TestClassifyDrainError(t *testing.T) {
 		{name: "failed", err: ErrDatanodeDrainFailed, class: DrainErrorFailed},
 		{name: "running", err: ErrDatanodeDrainRunning, class: DrainErrorRunning},
 		{name: "unsupported", err: ErrDatanodeDrainUnsupported, class: DrainErrorUnsupported},
+		{name: "rejected", err: ErrDatanodeDrainRejected, class: DrainErrorRejected},
 		{name: "wrapped failed", err: fmt.Errorf("wrapped: %w", ErrDatanodeDrainFailed), class: DrainErrorFailed},
 	}
 	for _, tt := range tests {
@@ -193,5 +194,15 @@ func TestClassifyDrainError(t *testing.T) {
 				t.Fatalf("ClassifyDrainError() = %v, want %v", got, tt.class)
 			}
 		})
+	}
+}
+
+func TestMetasrvErrorFromResponseRejected(t *testing.T) {
+	resp := &httpResponse{
+		statusCode: http.StatusForbidden,
+		body:       []byte(`{"code":1003,"error":"permission denied"}`),
+	}
+	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRejected) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRejected", err)
 	}
 }
