@@ -858,6 +858,12 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 		return nil
 	}
 	if err != nil {
+		// Persist the tracker (with any failed procedure removed) so the next
+		// reconcile resubmits a fresh temp drain instead of polling a dead
+		// procedure.
+		if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
+			klog.Errorf("Failed to update drain status after drain error: %s", perr)
+		}
 		return err
 	}
 
