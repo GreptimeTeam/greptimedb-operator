@@ -179,11 +179,11 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 		}
 	})
 
-	t.Run("rotate without temp group", func(t *testing.T) {
+	t.Run("rotate without temp group is allowed (defaulted later)", func(t *testing.T) {
 		cluster := base()
 		cluster.Spec.Datanode.RollingUpdate.TempGroup = nil
-		if err := cluster.Validate(); err == nil {
-			t.Fatal("expected validation error, got nil")
+		if err := cluster.Validate(); err != nil {
+			t.Fatalf("expected no error (temp group is defaulted), got %v", err)
 		}
 	})
 
@@ -192,6 +192,37 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 		cluster.Spec.Datanode.RollingUpdate.Enabled = false
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
+		}
+	})
+}
+
+func TestSingleDatanodeNameRejected(t *testing.T) {
+	t.Run("single datanode with name is rejected", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					Name:          "temp",
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(1))},
+				},
+			},
+		}
+		if err := cluster.Validate(); err == nil {
+			t.Fatal("expected validation error, got nil")
+		} else if !strings.Contains(err.Error(), "not supported for the single datanode") {
+			t.Fatalf("expected 'not supported for the single datanode' error, got %v", err)
+		}
+	})
+
+	t.Run("single datanode without name is allowed", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(1))},
+				},
+			},
+		}
+		if err := cluster.Validate(); err != nil {
+			t.Fatalf("expected no error, got %v", err)
 		}
 	})
 }

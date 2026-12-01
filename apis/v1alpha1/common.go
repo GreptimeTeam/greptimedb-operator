@@ -433,6 +433,46 @@ func (in *FileStorage) IsUseEmptyDir() bool {
 	return false
 }
 
+// MergeOverride merges the non-zero fields of override into in. Unlike mergo,
+// non-nil pointer fields are honored even when they point to a zero value (e.g.
+// UseEmptyDir=false, StorageClassName=""). It is used to apply the temp group's
+// file storage over the formal datanode's file storage.
+func (in *FileStorage) MergeOverride(override *FileStorage) {
+	if in == nil || override == nil {
+		return
+	}
+	if override.Name != "" {
+		in.Name = override.Name
+	}
+	if override.UseEmptyDir != nil {
+		in.UseEmptyDir = override.UseEmptyDir
+	}
+	if override.StorageClassName != nil {
+		in.StorageClassName = override.StorageClassName
+	}
+	if override.StorageSize != "" {
+		in.StorageSize = override.StorageSize
+	}
+	if override.MountPath != "" {
+		in.MountPath = override.MountPath
+	}
+	if override.StorageRetainPolicy != "" {
+		in.StorageRetainPolicy = override.StorageRetainPolicy
+	}
+	for k, v := range override.Labels {
+		if in.Labels == nil {
+			in.Labels = map[string]string{}
+		}
+		in.Labels[k] = v
+	}
+	for k, v := range override.Annotations {
+		if in.Annotations == nil {
+			in.Annotations = map[string]string{}
+		}
+		in.Annotations[k] = v
+	}
+}
+
 // WALProviderSpec defines the WAL provider for the cluster.
 type WALProviderSpec struct {
 	// RaftEngineWAL is the specification for local WAL that uses raft-engine.

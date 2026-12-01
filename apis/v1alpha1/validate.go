@@ -198,12 +198,23 @@ func (in *GreptimeDBCluster) validateMetaBackendStorage() error {
 }
 
 func (in *GreptimeDBCluster) validateDatanode() error {
+	// The single datanode does not support a name: its resources are always
+	// named <cluster>-datanode, and a non-empty name would collide with the
+	// auto-generated temp group ("temp") used by the Rotate rolling update
+	// policy, as well as with CleanUp which looks up the formal datanode's
+	// claims without a name suffix.
+	if name := in.GetDatanode().GetName(); name != "" {
+		return fmt.Errorf("datanode name %q is not supported for the single datanode; use datanodeGroups for named datanode groups", name)
+	}
+
 	if fs := in.GetDatanode().GetFileStorage(); fs != nil {
 		if fs.IsUseEmptyDir() && fs.GetStorageClassName() != nil {
 			return fmt.Errorf("cannot set storageClassName when useEmptyDir is true")
 		}
 	}
 
+	// Both scatter and rotate migrate leader regions and therefore require object
+	// storage.
 	if in.GetDatanode().IsEnableRollingUpdate() && !in.hasObjectStorage() {
 		return fmt.Errorf("datanode.rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions")
 	}
@@ -211,12 +222,6 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 	if in.GetDatanode().GetRollingUpdatePolicy() == RollingUpdatePolicyRotate {
 		if !in.GetDatanode().IsEnableRollingUpdate() {
 			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.enabled to be true")
-		}
-		if !in.hasObjectStorage() {
-			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires object storage (spec.objectStorage) to migrate regions")
-		}
-		if in.GetDatanode().RollingUpdate == nil || in.GetDatanode().RollingUpdate.TempGroup == nil {
-			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.tempGroup to be configured")
 		}
 	}
 

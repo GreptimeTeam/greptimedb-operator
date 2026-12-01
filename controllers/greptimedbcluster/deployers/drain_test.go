@@ -22,6 +22,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -30,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/constant"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
 )
 
@@ -318,6 +320,157 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 	}
 }
 
+func TestAutoTempGroupSpecStorageOverride(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					DataHome: "/data/greptimedb",
+					FileStorage: &v1alpha1.FileStorage{
+						Name:                "datanode",
+						StorageSize:         "10Gi",
+						MountPath:           "/data/greptimedb",
+						StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
+					},
+				},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled: true,
+					Policy:  v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{
+						FileStorage: &v1alpha1.FileStorage{
+							StorageSize: "5Gi",
+						},
+					},
+				},
+			},
+		},
+	}
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 2,
+		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+	}
+
+	temp := autoTempGroupSpec(cluster)
+	if temp == nil {
+		t.Fatal("autoTempGroupSpec() = nil, want temp group")
+	}
+	if temp.Storage == nil || temp.Storage.FileStorage == nil {
+		t.Fatal("temp group storage is nil")
+	}
+	if temp.Storage.FileStorage.StorageSize != "5Gi" {
+		t.Fatalf("temp group storage size = %q, want 5Gi", temp.Storage.FileStorage.StorageSize)
+	}
+	if temp.Storage.FileStorage.Name != "datanode" {
+		t.Fatalf("temp group storage name = %q, want datanode (inherited from formal storage)", temp.Storage.FileStorage.Name)
+	}
+	if temp.Storage.DataHome != "/data/greptimedb" {
+		t.Fatalf("temp group data home = %q, want /data/greptimedb (inherited from formal storage)", temp.Storage.DataHome)
+	}
+}
+
+func TestAutoTempGroupSpecStoragePointerOverride(t *testing.T) {
+	newCluster := func(formal, temp *v1alpha1.FileStorage) *v1alpha1.GreptimeDBCluster {
+		cluster := &v1alpha1.GreptimeDBCluster{
+			Spec: v1alpha1.GreptimeDBClusterSpec{
+				Datanode: &v1alpha1.DatanodeSpec{
+					ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+					Storage: &v1alpha1.DatanodeStorageSpec{
+						FileStorage: formal,
+					},
+					RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+						Enabled: true,
+						Policy:  v1alpha1.RollingUpdatePolicyRotate,
+						TempGroup: &v1alpha1.TempDatanodeGroupSpec{
+							FileStorage: temp,
+						},
+					},
+				},
+			},
+		}
+		cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+			Ordinal: 2,
+			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+		}
+		return cluster
+	}
+
+	t.Run("useEmptyDir false overrides formal true", func(t *testing.T) {
+		cluster := newCluster(
+			&v1alpha1.FileStorage{Name: "datanode", UseEmptyDir: ptr.To(true)},
+			&v1alpha1.FileStorage{UseEmptyDir: ptr.To(false)},
+		)
+		temp := autoTempGroupSpec(cluster)
+		if temp == nil || temp.Storage == nil || temp.Storage.FileStorage == nil {
+			t.Fatal("temp group storage is nil")
+		}
+		if temp.Storage.FileStorage.IsUseEmptyDir() {
+			t.Fatal("temp group useEmptyDir = true, want false (explicit override)")
+		}
+	})
+
+	t.Run("storageClassName empty overrides formal value", func(t *testing.T) {
+		cluster := newCluster(
+			&v1alpha1.FileStorage{Name: "datanode", StorageClassName: ptr.To("fast")},
+			&v1alpha1.FileStorage{StorageClassName: ptr.To("")},
+		)
+		temp := autoTempGroupSpec(cluster)
+		if temp == nil || temp.Storage == nil || temp.Storage.FileStorage == nil {
+			t.Fatal("temp group storage is nil")
+		}
+		if temp.Storage.FileStorage.StorageClassName == nil || *temp.Storage.FileStorage.StorageClassName != "" {
+			t.Fatalf("temp group storageClassName = %v, want empty string (explicit override)", temp.Storage.FileStorage.StorageClassName)
+		}
+	})
+}
+
+func TestGeneratePVCsSkipsOnlyDatanodeClaimForEmptyDir(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					FileStorage: &v1alpha1.FileStorage{
+						Name:        "datanode",
+						UseEmptyDir: ptr.To(true),
+					},
+				},
+			},
+			WALProvider: &v1alpha1.WALProviderSpec{
+				RaftEngineWAL: &v1alpha1.RaftEngineWAL{
+					FileStorage: &v1alpha1.FileStorage{Name: "wal", StorageSize: "10Gi"},
+				},
+			},
+			ObjectStorageProvider: &v1alpha1.ObjectStorageProviderSpec{
+				Cache: &v1alpha1.CacheStorage{
+					FileStorage: &v1alpha1.FileStorage{Name: "cache", StorageSize: "10Gi"},
+				},
+			},
+		},
+	}
+
+	b := &datanodeBuilder{CommonBuilder: &CommonBuilder{Cluster: cluster}}
+	claims := b.generatePVCs(cluster.GetDatanode())
+
+	if len(claims) != 2 {
+		t.Fatalf("expected 2 claims (WAL + cache) with emptyDir data, got %d", len(claims))
+	}
+	names := map[string]bool{}
+	for _, c := range claims {
+		names[c.Name] = true
+	}
+	if names["datanode"] {
+		t.Fatal("datanode claim should be skipped when useEmptyDir is true")
+	}
+	if !names["wal"] {
+		t.Fatal("WAL claim should still be created when the datanode data uses emptyDir")
+	}
+	if !names["cache"] {
+		t.Fatal("cache claim should still be created when the datanode data uses emptyDir")
+	}
+}
+
 func TestIsOldPodRestartIgnoresDefaultedFieldRefAPIVersion(t *testing.T) {
 	makeSts := func(fieldRefAPIVersion string) *appsv1.StatefulSet {
 		return &appsv1.StatefulSet{
@@ -371,6 +524,7 @@ func TestRollingUpgradePartition(t *testing.T) {
 		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseUpgrade}, want: ptr.To(int32(2))},
 		{name: "drain ordinal 0", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 0, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(1))},
 		{name: "temp phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(0))},
+		{name: "cleanup phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseCleanup}, want: ptr.To(int32(0))},
 	}
 
 	for _, tt := range tests {
@@ -441,5 +595,245 @@ func TestDatanodeSpecGroups(t *testing.T) {
 		if group.groupID == nil || *group.groupID != int32(i) {
 			t.Fatalf("datanodeSpecGroups(groups)[%d].groupID = %v, want %d", i, group.groupID, i)
 		}
+	}
+}
+
+func TestCleanUpPreservesExplicitTempDatanodeGroupPVC(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			DatanodeGroups: []*v1alpha1.DatanodeSpec{
+				{
+					Name:          "temp",
+					ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+					Storage: &v1alpha1.DatanodeStorageSpec{
+						FileStorage: &v1alpha1.FileStorage{
+							Name:                "datanode",
+							StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "datanode-c-datanode-temp-0",
+			Namespace: "default",
+			Labels:    map[string]string{constant.GreptimeDBComponentName: "c-datanode-temp"},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, pvc).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	got := new(corev1.PersistentVolumeClaim)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+		t.Fatalf("explicitly configured 'temp' datanode group PVC should survive CleanUp, got error: %v", err)
+	}
+}
+
+func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					FileStorage: &v1alpha1.FileStorage{
+						Name:        "datanode",
+						UseEmptyDir: ptr.To(true),
+					},
+				},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+	// A rotation actually started, so the temp group was created.
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 0,
+		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+	}
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "datanode-c-datanode-temp-0",
+			Namespace: "default",
+			Labels:    map[string]string{constant.GreptimeDBComponentName: "c-datanode-temp"},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, pvc).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	got := new(corev1.PersistentVolumeClaim)
+	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got)
+	if err == nil {
+		t.Fatal("temp group PVC should be deleted by CleanUp even when the formal datanode uses emptyDir")
+	}
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("unexpected error getting temp PVC: %v", err)
+	}
+}
+
+func TestAutoTempGroupSpecNilDuringCleanup(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+
+	// Cleanup phase: the temp group must not be generated again so a retried
+	// deleteTempGroup cannot be undone by a recreated StatefulSet.
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: -1,
+		Phase:   v1alpha1.RollingUpgradePhaseCleanup,
+	}
+	if got := autoTempGroupSpec(cluster); got != nil {
+		t.Fatalf("autoTempGroupSpec() during Cleanup = %v, want nil", got)
+	}
+
+	// Temp drain phase: the temp group must still be generated.
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: -1,
+		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+	}
+	if got := autoTempGroupSpec(cluster); got == nil {
+		t.Fatal("autoTempGroupSpec() during temp drain = nil, want temp group")
+	}
+}
+
+func TestCleanUpPreservesFormalTempDatanodePVC(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				Name:          "temp",
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					FileStorage: &v1alpha1.FileStorage{
+						Name:                "datanode",
+						StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
+					},
+				},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "datanode-c-datanode-temp-0",
+			Namespace: "default",
+			Labels:    map[string]string{constant.GreptimeDBComponentName: "c-datanode-temp"},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, pvc).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	got := new(corev1.PersistentVolumeClaim)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+		t.Fatalf("formal datanode 'temp' Retain PVC should survive CleanUp when no rotation started, got error: %v", err)
+	}
+}
+
+func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					FileStorage: &v1alpha1.FileStorage{Name: "datanode"},
+				},
+			},
+		},
+	}
+	// Rotate was removed from the spec, but the in-progress upgrade is still
+	// recorded in status.
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 0,
+		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+	}
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "datanode-c-datanode-temp-0",
+			Namespace: "default",
+			Labels:    map[string]string{constant.GreptimeDBComponentName: "c-datanode-temp"},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, pvc).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	got := new(corev1.PersistentVolumeClaim)
+	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got)
+	if err == nil {
+		t.Fatal("temp PVC should be deleted by CleanUp when RollingUpgrade is recorded even if Rotate was removed")
+	}
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("unexpected error getting temp PVC: %v", err)
 	}
 }

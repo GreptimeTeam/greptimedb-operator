@@ -110,12 +110,10 @@ func (d *DatanodeDeployer) CleanUp(ctx context.Context, crdObject client.Object)
 		return err
 	}
 
+	// Skip only the formal datanode data claim when it uses emptyDir; the WAL,
+	// cache, and auto-generated temp group cleanup must still run below.
 	if fs := cluster.GetDatanode().GetFileStorage(); fs != nil {
-		if fs.IsUseEmptyDir() {
-			return nil
-		}
-
-		if fs.GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
+		if !fs.IsUseEmptyDir() && fs.GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
 			if err := d.deleteStorage(ctx, cluster.Namespace, common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind), common.FileStorageTypeDatanode); err != nil {
 				return err
 			}
@@ -148,6 +146,15 @@ func (d *DatanodeDeployer) CleanUp(ctx context.Context, crdObject client.Object)
 		}
 	}
 
+	// The auto-generated temp group may still exist if the cluster is deleted
+	// mid-rotation. Gate on the recorded rolling upgrade status rather than the
+	// spec: a rotation that actually started implies the temp group was created,
+	// while a spec-only Rotate config (or a formal datanode named "temp") never
+	// created one and must not have its Retain PVC deleted. Its resources are
+	// always disposable.
+	if cluster.Status.Datanode.RollingUpgrade != nil {
+		return d.deleteTempGroup(ctx, cluster)
+	}
 	return nil
 }
 
@@ -663,7 +670,7 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 	}
 
 	if ru.Ordinal < 0 {
-		return d.rotateDrainTempGroup(ctx, cluster, groupID, startNodeID)
+		return d.rotateTempGroupFinish(ctx, cluster, groupID, startNodeID)
 	}
 
 	switch ru.Phase {
@@ -818,13 +825,29 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 		return d.persistRollingUpgrade(ctx, cluster, deployer.ErrDrainInProgress)
 	}
 
-	// Rotation complete.
-	cluster.Status.Datanode.RollingUpgrade = nil
-	if err := d.persistRollingUpgrade(ctx, cluster, nil); err != nil {
-		return err
+	// The temp node has been drained. Move to the cleanup phase and keep
+	// RollingUpgrade non-nil until deleteTempGroup succeeds, so a transient
+	// deletion failure is retried on the next reconcile.
+	ru := cluster.Status.Datanode.RollingUpgrade
+	ru.Phase = v1alpha1.RollingUpgradePhaseCleanup
+	return d.persistRollingUpgrade(ctx, cluster, nil)
+}
+
+// rotateTempGroupFinish finishes the Rotate rolling upgrade once the temp node
+// has been drained: it deletes the temp group resources and then clears the
+// rolling upgrade status. The cleanup phase is persisted so deletion failures
+// are retried.
+func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
+	ru := cluster.Status.Datanode.RollingUpgrade
+	if ru != nil && ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
+		if err := d.deleteTempGroup(ctx, cluster); err != nil {
+			return err
+		}
+		cluster.Status.Datanode.RollingUpgrade = nil
+		return d.persistRollingUpgrade(ctx, cluster, nil)
 	}
 
-	return d.deleteTempGroup(ctx, cluster)
+	return d.rotateDrainTempGroup(ctx, cluster, groupID, startNodeID)
 }
 
 // deleteTempGroup deletes the auto-generated temp datanode group resources after
@@ -844,8 +867,18 @@ func (d *DatanodeDeployer) deleteTempGroup(ctx context.Context, cluster *v1alpha
 		}
 	}
 
-	// Clean up the temp datanode's PVCs as well.
-	return d.deleteStorage(ctx, cluster.Namespace, tempName, common.FileStorageTypeDatanode)
+	// Clean up the temp datanode's PVCs as well. The temp group inherits the
+	// cluster-level WAL and cache storage, so those PVCs must be cleaned up too.
+	for _, fsType := range []common.FileStorageType{
+		common.FileStorageTypeDatanode,
+		common.FileStorageTypeWAL,
+		common.FileStorageTypeCache,
+	} {
+		if err := d.deleteStorage(ctx, cluster.Namespace, tempName, fsType); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // rotateTargetNodeID returns the drain target for the given formal ordinal. The
@@ -1042,19 +1075,31 @@ func datanodeSpecForStatefulSet(cluster *v1alpha1.GreptimeDBCluster, stsName str
 	return nil, 0, fmt.Errorf("no datanode spec matches statefulset %s", stsName)
 }
 
-// autoTempGroupSpec returns the spec of the auto-generated temp datanode group,
-// or nil when the Rotate policy with a temp group is not configured or no Rotate
-// rolling upgrade is in progress. The temp group is only generated while a Rotate
-// rolling upgrade needs it, and is removed once the upgrade completes.
-func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSpec {
+// autoTempGroupConfigured reports whether the Rotate policy with a temp group is
+// configured and enabled for the single datanode, regardless of the rolling
+// upgrade phase.
+func autoTempGroupConfigured(cluster *v1alpha1.GreptimeDBCluster) bool {
 	dn := cluster.GetDatanode()
-	if dn == nil || dn.RollingUpdate == nil || dn.RollingUpdate.Policy != v1alpha1.RollingUpdatePolicyRotate || dn.RollingUpdate.TempGroup == nil {
+	return dn != nil && dn.RollingUpdate != nil && dn.RollingUpdate.Enabled &&
+		dn.RollingUpdate.Policy == v1alpha1.RollingUpdatePolicyRotate &&
+		dn.RollingUpdate.TempGroup != nil
+}
+
+// autoTempGroupSpec returns the spec of the auto-generated temp datanode group,
+// or nil when the Rotate policy with a temp group is not configured, no Rotate
+// rolling upgrade is in progress, or the upgrade is in the Cleanup phase. The
+// temp group is only generated while a Rotate rolling upgrade needs it, and is
+// removed once the upgrade completes.
+func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSpec {
+	if !autoTempGroupConfigured(cluster) {
 		return nil
 	}
-	if cluster.Status.Datanode.RollingUpgrade == nil {
+	ru := cluster.Status.Datanode.RollingUpgrade
+	if ru == nil || ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
 		return nil
 	}
 
+	dn := cluster.GetDatanode()
 	spec := dn.DeepCopy()
 	spec.Name = tempDatanodeGroupName
 	// The temp group always runs a single replica.
@@ -1074,6 +1119,19 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 		// Merge the temp group template over the formal datanode template so only
 		// the fields to override (e.g. image, resources, annotations) need to be set.
 		_ = mergo.Merge(spec.Template, &tempGroup.PodTemplateSpec, mergo.WithOverride)
+
+		if tempGroup.FileStorage != nil {
+			if spec.Storage == nil {
+				spec.Storage = &v1alpha1.DatanodeStorageSpec{}
+			}
+			if spec.Storage.FileStorage == nil {
+				spec.Storage.FileStorage = &v1alpha1.FileStorage{}
+			}
+			// Merge the temp group file storage over the formal datanode file
+			// storage. MergeOverride (unlike mergo) honors non-nil zero values such
+			// as useEmptyDir=false and storageClassName="".
+			spec.Storage.FileStorage.MergeOverride(tempGroup.FileStorage)
+		}
 	}
 	return spec
 }
@@ -1410,9 +1468,7 @@ func (b *datanodeBuilder) generateDatanodeStatefulSet(groupID *int32, spec *v1al
 		},
 	}
 
-	if !spec.GetFileStorage().IsUseEmptyDir() {
-		sts.Spec.VolumeClaimTemplates = b.generatePVCs(spec)
-	}
+	sts.Spec.VolumeClaimTemplates = b.generatePVCs(spec)
 
 	// During a Rotate rolling upgrade, the formal StatefulSet partition is driven
 	// by the rolling upgrade progress so one pod is restarted at a time.
@@ -1514,8 +1570,10 @@ func (b *datanodeBuilder) generatePodTemplateSpec(spec *v1alpha1.DatanodeSpec, g
 func (b *datanodeBuilder) generatePVCs(spec *v1alpha1.DatanodeSpec) []corev1.PersistentVolumeClaim {
 	var claims []corev1.PersistentVolumeClaim
 
-	// It's always not nil because it's the default value.
-	if fs := spec.GetFileStorage(); fs != nil {
+	// The datanode data claim is skipped when emptyDir is requested; the WAL and
+	// cache claims are independent and must still be created so their volume
+	// mounts have a backing claim template.
+	if fs := spec.GetFileStorage(); fs != nil && !fs.IsUseEmptyDir() {
 		claims = append(claims, *common.FileStorageToPVC(b.Cluster.Name, spec.GetName(), fs, common.FileStorageTypeDatanode, v1alpha1.DatanodeRoleKind))
 	}
 

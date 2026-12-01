@@ -332,3 +332,65 @@ func TestStandaloneSpecIsEnableHTTPAPIServer(t *testing.T) {
 		t.Fatal("explicit false should be disabled")
 	}
 }
+
+func TestDefaultRollingUpdateTempGroup(t *testing.T) {
+	t.Run("rotate defaults an empty temp group", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					RollingUpdate: &DatanodeRollingUpdateSpec{
+						Enabled: true,
+						Policy:  RollingUpdatePolicyRotate,
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		if cluster.Spec.Datanode.RollingUpdate.TempGroup == nil {
+			t.Fatal("expected rotate policy to default TempGroup, got nil")
+		}
+	})
+
+	t.Run("scatter does not default a temp group", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					RollingUpdate: &DatanodeRollingUpdateSpec{
+						Enabled: true,
+						Policy:  RollingUpdatePolicyScatter,
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		if cluster.Spec.Datanode.RollingUpdate.TempGroup != nil {
+			t.Fatalf("expected scatter policy to leave TempGroup nil, got %v", cluster.Spec.Datanode.RollingUpdate.TempGroup)
+		}
+	})
+
+	t.Run("rotate but disabled does not default a temp group", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					RollingUpdate: &DatanodeRollingUpdateSpec{
+						Enabled: false,
+						Policy:  RollingUpdatePolicyRotate,
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		if cluster.Spec.Datanode.RollingUpdate.TempGroup != nil {
+			t.Fatalf("expected disabled rotate to leave TempGroup nil, got %v", cluster.Spec.Datanode.RollingUpdate.TempGroup)
+		}
+	})
+}
