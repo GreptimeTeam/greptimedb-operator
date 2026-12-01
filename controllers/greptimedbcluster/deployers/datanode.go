@@ -147,10 +147,12 @@ func (d *DatanodeDeployer) CleanUp(ctx context.Context, crdObject client.Object)
 	}
 
 	// The auto-generated temp group may still exist if the cluster is deleted
-	// mid-rotation. Only delete it when the Rotate policy is configured for the
-	// single datanode, so an explicitly configured datanodeGroups entry named
-	// "temp" is never touched. Its resources are always disposable.
-	if autoTempGroupConfigured(cluster) {
+	// mid-rotation. Gate on the recorded rolling upgrade status rather than the
+	// spec: a rotation that actually started implies the temp group was created,
+	// while a spec-only Rotate config (or a formal datanode named "temp") never
+	// created one and must not have its Retain PVC deleted. Its resources are
+	// always disposable.
+	if cluster.Status.Datanode.RollingUpgrade != nil {
 		return d.deleteTempGroup(ctx, cluster)
 	}
 	return nil
@@ -1074,10 +1076,11 @@ func datanodeSpecForStatefulSet(cluster *v1alpha1.GreptimeDBCluster, stsName str
 }
 
 // autoTempGroupConfigured reports whether the Rotate policy with a temp group is
-// configured for the single datanode, regardless of the rolling upgrade phase.
+// configured and enabled for the single datanode, regardless of the rolling
+// upgrade phase.
 func autoTempGroupConfigured(cluster *v1alpha1.GreptimeDBCluster) bool {
 	dn := cluster.GetDatanode()
-	return dn != nil && dn.RollingUpdate != nil &&
+	return dn != nil && dn.RollingUpdate != nil && dn.RollingUpdate.Enabled &&
 		dn.RollingUpdate.Policy == v1alpha1.RollingUpdatePolicyRotate &&
 		dn.RollingUpdate.TempGroup != nil
 }

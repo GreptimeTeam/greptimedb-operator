@@ -198,6 +198,15 @@ func (in *GreptimeDBCluster) validateMetaBackendStorage() error {
 }
 
 func (in *GreptimeDBCluster) validateDatanode() error {
+	// The single datanode does not support a name: its resources are always
+	// named <cluster>-datanode, and a non-empty name would collide with the
+	// auto-generated temp group ("temp") used by the Rotate rolling update
+	// policy, as well as with CleanUp which looks up the formal datanode's
+	// claims without a name suffix.
+	if name := in.GetDatanode().GetName(); name != "" {
+		return fmt.Errorf("datanode name %q is not supported for the single datanode; use datanodeGroups for named datanode groups", name)
+	}
+
 	if fs := in.GetDatanode().GetFileStorage(); fs != nil {
 		if fs.IsUseEmptyDir() && fs.GetStorageClassName() != nil {
 			return fmt.Errorf("cannot set storageClassName when useEmptyDir is true")
