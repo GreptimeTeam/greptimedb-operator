@@ -266,6 +266,7 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of replicas of the datanode. |  |  |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the datanode. |  |  |
 | `draining` _[DatanodeDrainStatus](#datanodedrainstatus) array_ | Draining lists the datanodes that are currently being drained to be<br />removed from the cluster. |  |  |
+| `drainFailures` _integer_ | DrainFailures counts consecutive drain failures for the current drain<br />operation. It drives the retry backoff and is persisted so the backoff<br />survives an operator restart. It resets to zero once a node drains. |  |  |
 | `rollingUpgrade` _[DatanodeRollingUpgrade](#datanoderollingupgrade)_ | RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
 
 
