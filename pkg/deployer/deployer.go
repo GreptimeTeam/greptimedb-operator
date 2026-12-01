@@ -17,6 +17,7 @@ package deployer
 import (
 	"context"
 	"fmt"
+	"time"
 
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -31,6 +32,24 @@ var (
 	// after a short delay without marking the cluster as errored.
 	ErrDrainInProgress = fmt.Errorf("drain is in progress")
 )
+
+// RetryError tells the controller to requeue after a specific delay without
+// treating the reconcile as failed. It lets a deployer apply a fine-grained
+// retry policy for one operation (e.g. a drain backoff) instead of relying on
+// the controller-runtime workqueue exponential backoff and Error phase flip.
+type RetryError struct {
+	After time.Duration
+	Cause error
+}
+
+func (e *RetryError) Error() string {
+	if e.Cause == nil {
+		return fmt.Sprintf("retry after %s", e.After)
+	}
+	return fmt.Sprintf("retry after %s: %v", e.After, e.Cause)
+}
+
+func (e *RetryError) Unwrap() error { return e.Cause }
 
 // Deployer is the interface that abstracts the deployment of a component.
 type Deployer interface {

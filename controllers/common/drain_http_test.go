@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,5 +171,27 @@ func TestSubmitDatanodeDrainTransportErrorAfterNotLeader(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "not leader") {
 		t.Fatalf("SubmitDatanodeDrain() returned a stale metasrv error: %v", err)
+	}
+}
+
+func TestClassifyDrainError(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		class DrainErrorClass
+	}{
+		{name: "nil", err: nil, class: DrainErrorNone},
+		{name: "transient", err: errors.New("connection reset"), class: DrainErrorTransient},
+		{name: "failed", err: ErrDatanodeDrainFailed, class: DrainErrorFailed},
+		{name: "running", err: ErrDatanodeDrainRunning, class: DrainErrorRunning},
+		{name: "unsupported", err: ErrDatanodeDrainUnsupported, class: DrainErrorUnsupported},
+		{name: "wrapped failed", err: fmt.Errorf("wrapped: %w", ErrDatanodeDrainFailed), class: DrainErrorFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ClassifyDrainError(tt.err); got != tt.class {
+				t.Fatalf("ClassifyDrainError() = %v, want %v", got, tt.class)
+			}
+		})
 	}
 }

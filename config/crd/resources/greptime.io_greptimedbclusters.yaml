@@ -34929,6 +34929,9 @@ spec:
                 type: array
               datanode:
                 properties:
+                  drainFailures:
+                    format: int32
+                    type: integer
                   draining:
                     items:
                       properties:

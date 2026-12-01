@@ -1174,6 +1174,12 @@ type DatanodeStatus struct {
 	// +optional
 	Draining []DatanodeDrainStatus `json:"draining,omitempty"`
 
+	// DrainFailures counts consecutive drain failures for the current drain
+	// operation. It drives the retry backoff and is persisted so the backoff
+	// survives an operator restart. It resets to zero once a node drains.
+	// +optional
+	DrainFailures int32 `json:"drainFailures,omitempty"`
+
 	// RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is
 	// set while a rolling upgrade with a temp datanode group is in progress.
 	// +optional
