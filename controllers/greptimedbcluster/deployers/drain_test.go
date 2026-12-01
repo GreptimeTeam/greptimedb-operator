@@ -22,6 +22,7 @@ import (
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
@@ -30,6 +31,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/constant"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
 )
 
@@ -593,5 +595,139 @@ func TestDatanodeSpecGroups(t *testing.T) {
 		if group.groupID == nil || *group.groupID != int32(i) {
 			t.Fatalf("datanodeSpecGroups(groups)[%d].groupID = %v, want %d", i, group.groupID, i)
 		}
+	}
+}
+
+func TestCleanUpPreservesExplicitTempDatanodeGroupPVC(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			DatanodeGroups: []*v1alpha1.DatanodeSpec{
+				{
+					Name:          "temp",
+					ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+					Storage: &v1alpha1.DatanodeStorageSpec{
+						FileStorage: &v1alpha1.FileStorage{
+							Name:                "datanode",
+							StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
+						},
+					},
+				},
+			},
+		},
+	}
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "datanode-c-datanode-temp-0",
+			Namespace: "default",
+			Labels:    map[string]string{constant.GreptimeDBComponentName: "c-datanode-temp"},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, pvc).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	got := new(corev1.PersistentVolumeClaim)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+		t.Fatalf("explicitly configured 'temp' datanode group PVC should survive CleanUp, got error: %v", err)
+	}
+}
+
+func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				Storage: &v1alpha1.DatanodeStorageSpec{
+					FileStorage: &v1alpha1.FileStorage{
+						Name:        "datanode",
+						UseEmptyDir: ptr.To(true),
+					},
+				},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+
+	pvc := &corev1.PersistentVolumeClaim{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "datanode-c-datanode-temp-0",
+			Namespace: "default",
+			Labels:    map[string]string{constant.GreptimeDBComponentName: "c-datanode-temp"},
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, pvc).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	got := new(corev1.PersistentVolumeClaim)
+	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got)
+	if err == nil {
+		t.Fatal("temp group PVC should be deleted by CleanUp even when the formal datanode uses emptyDir")
+	}
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("unexpected error getting temp PVC: %v", err)
+	}
+}
+
+func TestAutoTempGroupSpecNilDuringCleanup(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+
+	// Cleanup phase: the temp group must not be generated again so a retried
+	// deleteTempGroup cannot be undone by a recreated StatefulSet.
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: -1,
+		Phase:   v1alpha1.RollingUpgradePhaseCleanup,
+	}
+	if got := autoTempGroupSpec(cluster); got != nil {
+		t.Fatalf("autoTempGroupSpec() during Cleanup = %v, want nil", got)
+	}
+
+	// Temp drain phase: the temp group must still be generated.
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: -1,
+		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+	}
+	if got := autoTempGroupSpec(cluster); got == nil {
+		t.Fatal("autoTempGroupSpec() during temp drain = nil, want temp group")
 	}
 }

@@ -110,12 +110,10 @@ func (d *DatanodeDeployer) CleanUp(ctx context.Context, crdObject client.Object)
 		return err
 	}
 
+	// Skip only the formal datanode data claim when it uses emptyDir; the WAL,
+	// cache, and auto-generated temp group cleanup must still run below.
 	if fs := cluster.GetDatanode().GetFileStorage(); fs != nil {
-		if fs.IsUseEmptyDir() {
-			return nil
-		}
-
-		if fs.GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
+		if !fs.IsUseEmptyDir() && fs.GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
 			if err := d.deleteStorage(ctx, cluster.Namespace, common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind), common.FileStorageTypeDatanode); err != nil {
 				return err
 			}
@@ -149,8 +147,13 @@ func (d *DatanodeDeployer) CleanUp(ctx context.Context, crdObject client.Object)
 	}
 
 	// The auto-generated temp group may still exist if the cluster is deleted
-	// mid-rotation. Its resources are always disposable.
-	return d.deleteTempGroup(ctx, cluster)
+	// mid-rotation. Only delete it when the Rotate policy is configured for the
+	// single datanode, so an explicitly configured datanodeGroups entry named
+	// "temp" is never touched. Its resources are always disposable.
+	if autoTempGroupConfigured(cluster) {
+		return d.deleteTempGroup(ctx, cluster)
+	}
+	return nil
 }
 
 func (d *DatanodeDeployer) CheckAndUpdateStatus(ctx context.Context, crdObject client.Object) (bool, error) {
@@ -1070,19 +1073,30 @@ func datanodeSpecForStatefulSet(cluster *v1alpha1.GreptimeDBCluster, stsName str
 	return nil, 0, fmt.Errorf("no datanode spec matches statefulset %s", stsName)
 }
 
-// autoTempGroupSpec returns the spec of the auto-generated temp datanode group,
-// or nil when the Rotate policy with a temp group is not configured or no Rotate
-// rolling upgrade is in progress. The temp group is only generated while a Rotate
-// rolling upgrade needs it, and is removed once the upgrade completes.
-func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSpec {
+// autoTempGroupConfigured reports whether the Rotate policy with a temp group is
+// configured for the single datanode, regardless of the rolling upgrade phase.
+func autoTempGroupConfigured(cluster *v1alpha1.GreptimeDBCluster) bool {
 	dn := cluster.GetDatanode()
-	if dn == nil || dn.RollingUpdate == nil || dn.RollingUpdate.Policy != v1alpha1.RollingUpdatePolicyRotate || dn.RollingUpdate.TempGroup == nil {
+	return dn != nil && dn.RollingUpdate != nil &&
+		dn.RollingUpdate.Policy == v1alpha1.RollingUpdatePolicyRotate &&
+		dn.RollingUpdate.TempGroup != nil
+}
+
+// autoTempGroupSpec returns the spec of the auto-generated temp datanode group,
+// or nil when the Rotate policy with a temp group is not configured, no Rotate
+// rolling upgrade is in progress, or the upgrade is in the Cleanup phase. The
+// temp group is only generated while a Rotate rolling upgrade needs it, and is
+// removed once the upgrade completes.
+func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSpec {
+	if !autoTempGroupConfigured(cluster) {
 		return nil
 	}
-	if cluster.Status.Datanode.RollingUpgrade == nil {
+	ru := cluster.Status.Datanode.RollingUpgrade
+	if ru == nil || ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
 		return nil
 	}
 
+	dn := cluster.GetDatanode()
 	spec := dn.DeepCopy()
 	spec.Name = tempDatanodeGroupName
 	// The temp group always runs a single replica.
