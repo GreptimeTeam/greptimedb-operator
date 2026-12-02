@@ -18,6 +18,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -170,5 +171,56 @@ func TestSubmitDatanodeDrainTransportErrorAfterNotLeader(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "not leader") {
 		t.Fatalf("SubmitDatanodeDrain() returned a stale metasrv error: %v", err)
+	}
+}
+
+func TestClassifyDrainError(t *testing.T) {
+	tests := []struct {
+		name  string
+		err   error
+		class DrainErrorClass
+	}{
+		{name: "nil", err: nil, class: DrainErrorNone},
+		{name: "transient", err: errors.New("connection reset"), class: DrainErrorTransient},
+		{name: "failed", err: ErrDatanodeDrainFailed, class: DrainErrorFailed},
+		{name: "running", err: ErrDatanodeDrainRunning, class: DrainErrorRunning},
+		{name: "unsupported", err: ErrDatanodeDrainUnsupported, class: DrainErrorUnsupported},
+		{name: "rejected", err: ErrDatanodeDrainRejected, class: DrainErrorRejected},
+		{name: "wrapped failed", err: fmt.Errorf("wrapped: %w", ErrDatanodeDrainFailed), class: DrainErrorFailed},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := ClassifyDrainError(tt.err); got != tt.class {
+				t.Fatalf("ClassifyDrainError() = %v, want %v", got, tt.class)
+			}
+		})
+	}
+}
+
+func TestMetasrvErrorFromResponseRejected(t *testing.T) {
+	for _, code := range []int{http.StatusBadRequest, http.StatusForbidden} {
+		resp := &httpResponse{
+			statusCode: code,
+			body:       []byte(`{"code":1003,"error":"bad request"}`),
+		}
+		if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRejected) {
+			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want ErrDatanodeDrainRejected", code, err)
+		}
+	}
+}
+
+func TestMetasrvErrorFromResponseRetryable4xx(t *testing.T) {
+	for _, code := range []int{http.StatusRequestTimeout, http.StatusTooManyRequests} {
+		resp := &httpResponse{
+			statusCode: code,
+			body:       []byte(`{"error":"retry later"}`),
+		}
+		err := metasrvErrorFromResponse(resp, "drain datanode")
+		if errors.Is(err, ErrDatanodeDrainRejected) {
+			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want not ErrDatanodeDrainRejected", code, err)
+		}
+		if ClassifyDrainError(err) != DrainErrorTransient {
+			t.Fatalf("ClassifyDrainError() for status %d = %v, want DrainErrorTransient", code, ClassifyDrainError(err))
+		}
 	}
 }

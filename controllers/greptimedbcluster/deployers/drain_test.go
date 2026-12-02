@@ -16,9 +16,13 @@ package deployers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/http"
+	"net/http/httptest"
 	"reflect"
 	"testing"
+	"time"
 
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
@@ -31,6 +35,7 @@ import (
 	"sigs.k8s.io/controller-runtime/pkg/client/fake"
 
 	"github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/common"
 	"github.com/GreptimeTeam/greptimedb-operator/controllers/constant"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
 )
@@ -835,5 +840,242 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	}
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("unexpected error getting temp PVC: %v", err)
+	}
+}
+
+func TestDrainRetryDelay(t *testing.T) {
+	t.Run("transient grows and caps", func(t *testing.T) {
+		want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}
+		for i, w := range want {
+			if got := common.DrainRetryDelay(int32(i+1), common.DrainErrorTransient); got != w {
+				t.Fatalf("DrainRetryDelay(%d) = %s, want %s", i+1, got, w)
+			}
+		}
+		// 16s*2 = 32s > cap(30s), so the delay is capped.
+		if got := common.DrainRetryDelay(6, common.DrainErrorTransient); got != common.DrainRetryTransientCap {
+			t.Fatalf("DrainRetryDelay(6) = %s, want cap %s", got, common.DrainRetryTransientCap)
+		}
+	})
+
+	t.Run("failed starts longer and doubles", func(t *testing.T) {
+		if got := common.DrainRetryDelay(1, common.DrainErrorFailed); got != common.DrainRetryFailedBase {
+			t.Fatalf("DrainRetryDelay(1) = %s, want %s", got, common.DrainRetryFailedBase)
+		}
+		if got := common.DrainRetryDelay(2, common.DrainErrorFailed); got != 2*common.DrainRetryFailedBase {
+			t.Fatalf("DrainRetryDelay(2) = %s, want %s", got, 2*common.DrainRetryFailedBase)
+		}
+	})
+
+	t.Run("zero failures uses the base delay", func(t *testing.T) {
+		if got := common.DrainRetryDelay(0, common.DrainErrorTransient); got != common.DrainRetryTransientBase {
+			t.Fatalf("DrainRetryDelay(0) = %s, want %s", got, common.DrainRetryTransientBase)
+		}
+	})
+}
+
+func TestRetryDrain(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	newCluster := func() *v1alpha1.GreptimeDBCluster {
+		return &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	}
+	newDeployer := func(cluster *v1alpha1.GreptimeDBCluster) *DatanodeDeployer {
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(cluster).
+			WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+			Build()
+		return &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+	}
+
+	t.Run("transient error wraps with short backoff", func(t *testing.T) {
+		cluster := newCluster()
+		d := newDeployer(cluster)
+		err := d.retryDrain(context.Background(), cluster, errors.New("connection reset"))
+		var retryErr *deployer.RetryError
+		if !errors.As(err, &retryErr) {
+			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
+		}
+		if retryErr.After != common.DrainRetryTransientBase {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryTransientBase)
+		}
+	})
+
+	t.Run("failed error wraps with longer backoff", func(t *testing.T) {
+		cluster := newCluster()
+		d := newDeployer(cluster)
+		err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed)
+		var retryErr *deployer.RetryError
+		if !errors.As(err, &retryErr) {
+			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
+		}
+		if retryErr.After != common.DrainRetryFailedBase {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryFailedBase)
+		}
+	})
+
+	t.Run("counter and deadline persist across a new deployer (restart-safe)", func(t *testing.T) {
+		cluster := newCluster()
+		cluster.Status.Datanode.DrainFailures = 2
+		d := newDeployer(cluster)
+
+		err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed)
+		var retryErr *deployer.RetryError
+		if !errors.As(err, &retryErr) {
+			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
+		}
+		if retryErr.After != common.DrainRetryDelay(3, common.DrainErrorFailed) {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryDelay(3, common.DrainErrorFailed))
+		}
+
+		// Fetch the persisted state into a fresh object rather than trusting the
+		// in-memory cluster.
+		got := new(v1alpha1.GreptimeDBCluster)
+		if err := d.Get(context.Background(), client.ObjectKeyFromObject(cluster), got); err != nil {
+			t.Fatalf("Get() error = %v", err)
+		}
+		if got.Status.Datanode.DrainFailures != 3 {
+			t.Fatalf("persisted DrainFailures = %d, want 3", got.Status.Datanode.DrainFailures)
+		}
+		if got.Status.Datanode.DrainRetryAt == nil {
+			t.Fatal("persisted DrainRetryAt is nil")
+		}
+
+		// A fresh deployer (simulating a restart) must continue from the
+		// persisted counter.
+		d2 := newDeployer(got)
+		err = d2.retryDrain(context.Background(), got, common.ErrDatanodeDrainFailed)
+		if !errors.As(err, &retryErr) {
+			t.Fatalf("retryDrain() after restart = %v, want *deployer.RetryError", err)
+		}
+		if retryErr.After != common.DrainRetryDelay(4, common.DrainErrorFailed) {
+			t.Fatalf("retryErr.After after restart = %s, want %s", retryErr.After, common.DrainRetryDelay(4, common.DrainErrorFailed))
+		}
+	})
+
+	t.Run("retry deadline gates the next attempt", func(t *testing.T) {
+		cluster := newCluster()
+		cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
+		d := newDeployer(cluster)
+		if got := d.drainRetryDelay(cluster); got <= 0 {
+			t.Fatalf("drainRetryDelay() = %s, want > 0 before the deadline", got)
+		}
+		cluster.Status.Datanode.DrainRetryAt = nil
+		if got := d.drainRetryDelay(cluster); got != 0 {
+			t.Fatalf("drainRetryDelay() = %s, want 0 when no deadline is set", got)
+		}
+	})
+
+	t.Run("deadline survives a JSON round-trip without shrinking", func(t *testing.T) {
+		cluster := newCluster()
+		d := newDeployer(cluster)
+		before := time.Now()
+		if err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed); err == nil {
+			t.Fatal("retryDrain() error = nil, want *deployer.RetryError")
+		}
+
+		// metav1.Time drops fractional seconds on JSON serialization, so verify
+		// the round-tripped deadline is not earlier than before + base delay.
+		data, err := json.Marshal(cluster.Status.Datanode)
+		if err != nil {
+			t.Fatalf("json.Marshal() error = %v", err)
+		}
+		var roundTripped v1alpha1.DatanodeStatus
+		if err := json.Unmarshal(data, &roundTripped); err != nil {
+			t.Fatalf("json.Unmarshal() error = %v", err)
+		}
+		if roundTripped.DrainRetryAt == nil {
+			t.Fatal("round-tripped DrainRetryAt is nil")
+		}
+		if want := before.Add(common.DrainRetryFailedBase); roundTripped.DrainRetryAt.Time.Before(want) {
+			t.Fatalf("round-tripped deadline %v is earlier than %v", roundTripped.DrainRetryAt.Time, want)
+		}
+	})
+
+	t.Run("non-retryable errors pass through unchanged", func(t *testing.T) {
+		cluster := newCluster()
+		d := newDeployer(cluster)
+		for _, in := range []error{nil, common.ErrDatanodeDrainUnsupported, common.ErrDatanodeDrainRunning, common.ErrDatanodeDrainRejected, deployer.ErrDrainInProgress} {
+			if got := d.retryDrain(context.Background(), cluster, in); got != in {
+				t.Fatalf("retryDrain(%v) = %v, want unchanged", in, got)
+			}
+		}
+	})
+}
+
+func TestDrainNodeFailedWrapsRetryError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p1", "status": "Failed", "error": "boom"})
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1"}}}
+
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if drained {
+		t.Fatal("drainNode() drained = true, want false")
+	}
+	if !errors.Is(err, common.ErrDatanodeDrainFailed) {
+		t.Fatalf("drainNode() error = %v, want ErrDatanodeDrainFailed", err)
+	}
+	var retryErr *deployer.RetryError
+	if !errors.As(err, &retryErr) {
+		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+	}
+	if retryErr.After != common.DrainRetryFailedBase {
+		t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryFailedBase)
+	}
+}
+
+func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// A tracked procedure forces the poll path; the deadline must gate it too.
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1"}}}
+
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if drained {
+		t.Fatal("drainNode() drained = true, want false")
+	}
+	var retryErr *deployer.RetryError
+	if !errors.As(err, &retryErr) {
+		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+	}
+	if retryErr.After <= 0 {
+		t.Fatalf("retryErr.After = %s, want > 0", retryErr.After)
+	}
+	if calls != 0 {
+		t.Fatalf("metasrv calls = %d, want 0 before the deadline", calls)
 	}
 }

@@ -338,6 +338,81 @@ func (d *DatanodeDeployer) getDrainTracker(cluster *v1alpha1.GreptimeDBCluster) 
 	return value.(*drainTracker)
 }
 
+// retryDrain wraps a drain error with a fine-grained retry delay computed from
+// the cluster's persisted DrainFailures counter. Only transient and failed
+// drain errors are wrapped; every other error (in-progress, unsupported, or a
+// non-drain error) passes through unchanged so the existing handling still
+// applies. The incremented counter is persisted to status so the backoff
+// survives an operator restart.
+func (d *DatanodeDeployer) retryDrain(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, err error) error {
+	if err == nil {
+		return nil
+	}
+
+	// These are handled by the controller's fixed-requeue paths and must not be
+	// treated as a drain failure.
+	if stderrors.Is(err, deployer.ErrDrainInProgress) || stderrors.Is(err, deployer.ErrSyncNotReady) {
+		return err
+	}
+
+	class := common.ClassifyDrainError(err)
+	if class != common.DrainErrorTransient && class != common.DrainErrorFailed {
+		return err
+	}
+
+	cluster.Status.Datanode.DrainFailures++
+	after := common.DrainRetryDelay(cluster.Status.Datanode.DrainFailures, class)
+
+	// metav1.Time truncates fractional seconds on JSON serialization, so round
+	// the deadline up to the next whole second. Otherwise a short delay such as
+	// one second could be persisted as almost nothing (e.g. now+.9s -> now).
+	retryAt := metav1.NewTime(time.Now().Add(after).Truncate(time.Second).Add(time.Second))
+	cluster.Status.Datanode.DrainRetryAt = &retryAt
+
+	klog.Warningf("Drain failed for cluster %s/%s; will retry after %s (failures=%d): %v",
+		cluster.Namespace, cluster.Name, after, cluster.Status.Datanode.DrainFailures, err)
+
+	// Persist the counter and deadline even though the caller also persists the
+	// drain tracker, so failure paths that return without a tracker update
+	// (e.g. mark-schedulable) still record the backoff before the operator can
+	// restart. This write re-enqueues the cluster, but drainRetryAllowed gates
+	// the next metasrv call until DrainRetryAt.
+	if perr := UpdateStatus(ctx, cluster, d.Client); perr != nil {
+		klog.Errorf("Failed to persist drain retry state: %s", perr)
+	}
+
+	return &deployer.RetryError{After: after, Cause: err}
+}
+
+// drainRetryDelay returns the remaining time until the next drain retry is
+// allowed, or zero when the deadline has passed or is not set.
+func (d *DatanodeDeployer) drainRetryDelay(cluster *v1alpha1.GreptimeDBCluster) time.Duration {
+	retryAt := cluster.Status.Datanode.DrainRetryAt
+	if retryAt == nil {
+		return 0
+	}
+	if remaining := time.Until(retryAt.Time); remaining > 0 {
+		return remaining
+	}
+	return 0
+}
+
+// markDatanodeSchedulable marks a datanode schedulable, honoring the drain retry
+// deadline and applying the drain backoff on transient failures.
+func (d *DatanodeDeployer) markDatanodeSchedulable(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) error {
+	if remaining := d.drainRetryDelay(cluster); remaining > 0 {
+		return &deployer.RetryError{After: remaining}
+	}
+	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
+		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
+			d.markDrainUnsupported(cluster)
+			return nil
+		}
+		return d.retryDrain(ctx, cluster, err)
+	}
+	return nil
+}
+
 func (d *DatanodeDeployer) isDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) bool {
 	value, ok := d.drainUnsupported.Load(client.ObjectKeyFromObject(cluster))
 	if !ok {
@@ -418,13 +493,18 @@ func (d *DatanodeDeployer) drainScaleDownPods(ctx context.Context, cluster *v1al
 
 	allDrained := true
 	for _, nodeID := range nodeIDs {
-		drained, err := d.drainNode(ctx, metaURL, tracker, nodeID, nil)
+		drained, err := d.drainNode(ctx, cluster, metaURL, tracker, nodeID, nil)
 		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 			klog.Warningf("metasrv %q does not support datanode drain; skipping drain and falling back to direct scale-down", metaURL)
 			d.markDrainUnsupported(cluster)
 			return true, nil
 		}
 		if err != nil {
+			// Persist the tracker (with any failed procedure removed) so the next
+			// reconcile resubmits a fresh drain instead of polling a dead procedure.
+			if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
+				klog.Errorf("Failed to update drain status after drain error: %s", perr)
+			}
 			return false, err
 		}
 		if !drained {
@@ -442,7 +522,14 @@ func (d *DatanodeDeployer) drainScaleDownPods(ctx context.Context, cluster *v1al
 //   - (true, nil) when the node is drained,
 //   - (false, nil) when a drain is still in progress,
 //   - (false, err) on failure.
-func (d *DatanodeDeployer) drainNode(ctx context.Context, metaURL string, tracker *drainTracker, nodeID uint64, targetNodeID *uint64) (bool, error) {
+func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, tracker *drainTracker, nodeID uint64, targetNodeID *uint64) (bool, error) {
+	// Honor the retry deadline before any metasrv call, whether submitting a
+	// fresh drain or polling a tracked procedure. Requeue for the remaining
+	// delay rather than polling every fixed interval.
+	if remaining := d.drainRetryDelay(cluster); remaining > 0 {
+		return false, &deployer.RetryError{After: remaining}
+	}
+
 	proc, ok := tracker.get(nodeID)
 	if !ok || proc.procedureID == "" {
 		id, err := common.SubmitDatanodeDrain(ctx, metaURL, nodeID, targetNodeID)
@@ -456,7 +543,7 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, metaURL string, tracke
 				klog.V(2).Infof("datanode %d is already being drained; waiting for it to finish", nodeID)
 				return false, nil
 			}
-			return false, err
+			return false, d.retryDrain(ctx, cluster, err)
 		}
 		proc = drainProc{procedureID: id, status: common.ProcedureStateRunning}
 		tracker.put(nodeID, proc)
@@ -464,13 +551,17 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, metaURL string, tracke
 
 	status, procError, err := common.ProcedureStatus(ctx, metaURL, proc.procedureID)
 	if err != nil {
-		return false, err
+		return false, d.retryDrain(ctx, cluster, err)
 	}
 	proc.status = status
 
 	switch status {
 	case common.ProcedureStateDone:
 		tracker.delete(nodeID)
+		// The node drained, so reset the retry backoff. The caller persists the
+		// reset together with the tracker update.
+		cluster.Status.Datanode.DrainFailures = 0
+		cluster.Status.Datanode.DrainRetryAt = nil
 		klog.Infof("Drained datanode %d", nodeID)
 		return true, nil
 	case common.ProcedureStateFailed, common.ProcedureStatePoisoned:
@@ -479,7 +570,7 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, metaURL string, tracke
 		if procError != "" {
 			msg = fmt.Sprintf("%s: %s", msg, procError)
 		}
-		return false, stderrors.New(msg)
+		return false, d.retryDrain(ctx, cluster, fmt.Errorf("%w: %s", common.ErrDatanodeDrainFailed, msg))
 	default:
 		// Running, Retrying, PrepareRollback, or RollingBack.
 		tracker.put(nodeID, proc)
@@ -562,8 +653,11 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 	}
 
 	if ru.Ordinal < 0 {
-		// All formal datanodes have been drained and restarted.
+		// All formal datanodes have been drained and restarted. Clear the retry
+		// state so the next unrelated operation starts with a fresh backoff.
 		cluster.Status.Datanode.RollingUpgrade = nil
+		cluster.Status.Datanode.DrainFailures = 0
+		cluster.Status.Datanode.DrainRetryAt = nil
 		return d.persistRollingUpgrade(ctx, cluster, nil)
 	}
 
@@ -586,7 +680,7 @@ func (d *DatanodeDeployer) scatterDrainFormalNode(ctx context.Context, cluster *
 	tracker := d.getDrainTracker(cluster)
 	tracker.reset(cluster.Status.Datanode.Draining, []uint64{nodeID})
 
-	drained, err := d.drainNode(ctx, metaURL, tracker, nodeID, nil)
+	drained, err := d.drainNode(ctx, cluster, metaURL, tracker, nodeID, nil)
 	if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 		d.markDrainUnsupported(cluster)
 		return nil
@@ -629,11 +723,7 @@ func (d *DatanodeDeployer) scatterUpgradeFormalNode(ctx context.Context, cluster
 
 	// Mark the upgraded node schedulable so the next node can drain into it.
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
-	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
-		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-			d.markDrainUnsupported(cluster)
-			return nil
-		}
+	if err := d.markDatanodeSchedulable(ctx, cluster, nodeID); err != nil {
 		return err
 	}
 
@@ -707,11 +797,7 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 	if err != nil {
 		return err
 	}
-	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), tempNodeID); err != nil {
-		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-			d.markDrainUnsupported(cluster)
-			return nil
-		}
+	if err := d.markDatanodeSchedulable(ctx, cluster, tempNodeID); err != nil {
 		return err
 	}
 
@@ -735,7 +821,7 @@ func (d *DatanodeDeployer) rotateDrainFormalNode(ctx context.Context, cluster *v
 	tracker := d.getDrainTracker(cluster)
 	tracker.reset(cluster.Status.Datanode.Draining, []uint64{nodeID})
 
-	drained, err := d.drainNode(ctx, metaURL, tracker, nodeID, target)
+	drained, err := d.drainNode(ctx, cluster, metaURL, tracker, nodeID, target)
 	if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 		d.markDrainUnsupported(cluster)
 		return nil
@@ -778,11 +864,7 @@ func (d *DatanodeDeployer) rotateUpgradeFormalNode(ctx context.Context, cluster 
 
 	// Mark the upgraded node schedulable so the next node can drain into it.
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
-	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
-		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-			d.markDrainUnsupported(cluster)
-			return nil
-		}
+	if err := d.markDatanodeSchedulable(ctx, cluster, nodeID); err != nil {
 		return err
 	}
 
@@ -808,12 +890,18 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 	tracker := d.getDrainTracker(cluster)
 	tracker.reset(cluster.Status.Datanode.Draining, []uint64{tempNodeID})
 
-	drained, err := d.drainNode(ctx, metaURL, tracker, tempNodeID, &target)
+	drained, err := d.drainNode(ctx, cluster, metaURL, tracker, tempNodeID, &target)
 	if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
 		d.markDrainUnsupported(cluster)
 		return nil
 	}
 	if err != nil {
+		// Persist the tracker (with any failed procedure removed) so the next
+		// reconcile resubmits a fresh temp drain instead of polling a dead
+		// procedure.
+		if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
+			klog.Errorf("Failed to update drain status after drain error: %s", perr)
+		}
 		return err
 	}
 
@@ -844,6 +932,8 @@ func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v
 			return err
 		}
 		cluster.Status.Datanode.RollingUpgrade = nil
+		cluster.Status.Datanode.DrainFailures = 0
+		cluster.Status.Datanode.DrainRetryAt = nil
 		return d.persistRollingUpgrade(ctx, cluster, nil)
 	}
 
@@ -969,14 +1059,9 @@ func (d *DatanodeDeployer) markScaleUpPodsSchedulable(ctx context.Context, clust
 		return err
 	}
 
-	metaURL := common.GetMetaHTTPServiceURL(cluster)
 	for ordinal := oldReplicas; ordinal < newReplicas; ordinal++ {
 		nodeID := common.DatanodeNodeID(ordinal, groupID, startNodeID)
-		if err := common.MarkDatanodeSchedulable(ctx, metaURL, nodeID); err != nil {
-			if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-				d.markDrainUnsupported(cluster)
-				return nil
-			}
+		if err := d.markDatanodeSchedulable(ctx, cluster, nodeID); err != nil {
 			return err
 		}
 		klog.Infof("Marked datanode %d schedulable after scale-up", nodeID)
@@ -993,10 +1078,12 @@ func (d *DatanodeDeployer) clearDrainState(ctx context.Context, cluster *v1alpha
 	tracker := d.getDrainTracker(cluster)
 	tracker.reset(nil, nil)
 
-	if len(cluster.Status.Datanode.Draining) == 0 {
+	if len(cluster.Status.Datanode.Draining) == 0 && cluster.Status.Datanode.DrainFailures == 0 && cluster.Status.Datanode.DrainRetryAt == nil {
 		return nil
 	}
 	cluster.Status.Datanode.Draining = nil
+	cluster.Status.Datanode.DrainFailures = 0
+	cluster.Status.Datanode.DrainRetryAt = nil
 	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
 		klog.Errorf("Failed to clear drain status: %s", err)
 		return err

@@ -70,10 +70,96 @@ var (
 	// e.g. on GreptimeDB versions older than v1.4.0.
 	ErrDatanodeDrainUnsupported = errors.New("metasrv does not support datanode drain")
 
+	// ErrDatanodeDrainFailed indicates the metasrv drain procedure ended in a
+	// terminal failure state (Failed or Poisoned) and must be resubmitted.
+	ErrDatanodeDrainFailed = errors.New("datanode drain procedure failed")
+
+	// ErrDatanodeDrainRejected indicates metasrv rejected the request with a
+	// permanent 4xx error (e.g. 400 bad request, 403 forbidden). Retrying will
+	// not help, so the error is surfaced instead of being classified as a
+	// transient failure.
+	ErrDatanodeDrainRejected = errors.New("metasrv rejected the drain request")
+
 	// metaHTTPClient is shared by every metasrv admin API call. It carries a
 	// timeout so a stuck request cannot block a reconcile forever.
 	metaHTTPClient = &http.Client{Timeout: metaHTTPServiceTimeout}
 )
+
+// DrainErrorClass classifies a drain error so callers can choose a retry policy.
+type DrainErrorClass int
+
+const (
+	// DrainErrorNone means the error is not a drain error.
+	DrainErrorNone DrainErrorClass = iota
+	// DrainErrorTransient is a transport error or a transient metasrv rejection
+	// (e.g. the not-leader 500); it is safe to retry soon.
+	DrainErrorTransient
+	// DrainErrorFailed is a terminal procedure failure (Failed/Poisoned); the
+	// drain must be resubmitted and should back off longer.
+	DrainErrorFailed
+	// DrainErrorRunning means a drain is already in flight for the same node.
+	DrainErrorRunning
+	// DrainErrorUnsupported means the metasrv does not expose the drain API.
+	DrainErrorUnsupported
+	// DrainErrorRejected is a permanent metasrv rejection (a 4xx response other
+	// than 404/1006); it should be surfaced rather than retried.
+	DrainErrorRejected
+)
+
+// ClassifyDrainError reports the class of a drain error. Errors that do not
+// match a drain sentinel are treated as transient, which is safe at the metasrv
+// interaction points where this helper is used (the only non-sentinel errors
+// there are transport failures and residual metasrv 5xx responses).
+func ClassifyDrainError(err error) DrainErrorClass {
+	switch {
+	case err == nil:
+		return DrainErrorNone
+	case errors.Is(err, ErrDatanodeDrainUnsupported):
+		return DrainErrorUnsupported
+	case errors.Is(err, ErrDatanodeDrainRunning):
+		return DrainErrorRunning
+	case errors.Is(err, ErrDatanodeDrainFailed):
+		return DrainErrorFailed
+	case errors.Is(err, ErrDatanodeDrainRejected):
+		return DrainErrorRejected
+	default:
+		return DrainErrorTransient
+	}
+}
+
+// Base delays and caps for the two drain retry policies. Transient errors (a
+// network blip or a residual not-leader 5xx) recover quickly and get a short
+// backoff; a terminal procedure failure is likely to repeat on resubmit, so it
+// starts at 30s and grows to 5m to avoid hammering metasrv.
+const (
+	DrainRetryTransientBase = time.Second
+	DrainRetryTransientCap  = 30 * time.Second
+	DrainRetryFailedBase    = 30 * time.Second
+	DrainRetryFailedCap     = 5 * time.Minute
+)
+
+// DrainRetryDelay computes the exponential backoff delay for a drain failure
+// class given the number of consecutive failures. failures is 1-based: one
+// failure yields the base delay, two yields 2x, and so on up to the cap.
+func DrainRetryDelay(failures int32, class DrainErrorClass) time.Duration {
+	base, cap := DrainRetryTransientBase, DrainRetryTransientCap
+	if class == DrainErrorFailed {
+		base, cap = DrainRetryFailedBase, DrainRetryFailedCap
+	}
+
+	if failures < 1 {
+		failures = 1
+	}
+
+	delay := base
+	for i := int32(1); i < failures; i++ {
+		delay *= 2
+		if delay >= cap {
+			return cap
+		}
+	}
+	return delay
+}
 
 // DatanodeNodeID computes the GreptimeDB datanode node ID assigned by the
 // initializer for a StatefulSet pod ordinal. It mirrors
@@ -336,5 +422,16 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 	if msg == "" {
 		msg = http.StatusText(resp.statusCode)
 	}
+
+	// A 4xx response (other than the 404 already handled above) is a permanent
+	// client error such as 400 bad request or 403 forbidden. Retrying will not
+	// help, so wrap it with a sentinel that the caller surfaces instead of
+	// treating it as a transient failure. 408 Request Timeout and 429 Too Many
+	// Requests are retryable and stay on the transient path below.
+	if resp.statusCode >= http.StatusBadRequest && resp.statusCode < http.StatusInternalServerError &&
+		resp.statusCode != http.StatusRequestTimeout && resp.statusCode != http.StatusTooManyRequests {
+		return fmt.Errorf("%w: %s failed with status %d: %s", ErrDatanodeDrainRejected, action, resp.statusCode, msg)
+	}
+
 	return fmt.Errorf("%s failed with status %d: %s", action, resp.statusCode, msg)
 }

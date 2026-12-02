@@ -255,6 +255,10 @@ func (in *DatanodeStatus) DeepCopyInto(out *DatanodeStatus) {
 		*out = make([]DatanodeDrainStatus, len(*in))
 		copy(*out, *in)
 	}
+	if in.DrainRetryAt != nil {
+		in, out := &in.DrainRetryAt, &out.DrainRetryAt
+		*out = (*in).DeepCopy()
+	}
 	if in.RollingUpgrade != nil {
 		in, out := &in.RollingUpgrade, &out.RollingUpgrade
 		*out = new(DatanodeRollingUpgrade)
