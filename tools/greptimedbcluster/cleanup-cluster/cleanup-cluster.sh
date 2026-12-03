@@ -18,7 +18,7 @@ ETCD_NAME=""
 ETCD_NAMESPACE=""
 SKIP_CONFIRM=false
 DEFAULT_KUBECONFIG="${HOME}/.kube/config"
-KUBECTL_IMAGE="greptime/kubectl:1.35.0"
+KUBECTL_IMAGE="greptime/kubectl:1.35.11"
 KUBECTL=""
 
 # Parse command line arguments

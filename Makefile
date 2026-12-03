@@ -30,6 +30,11 @@ MANIFESTS_DIR = ./manifests
 # Use the kubernetes version to run the tests.
 KUBERNETES_VERSION = 1.35.0
 
+# Kubernetes version used by the kind e2e cluster. Kept separate from
+# KUBERNETES_VERSION because envtest only publishes the .0 release while
+# kindest/node ships later patch releases.
+E2E_KUBERNETES_VERSION ?= 1.35.8
+
 # Arguments for running the e2e.
 E2E_CLUSTER_NAME ?= greptimedb-operator-e2e
 E2E_TIMEOUT ?= 20m
@@ -100,7 +105,7 @@ vet: ## Run go vet against code.
 
 .PHONY: create-e2e-cluster
 create-e2e-cluster: ## Create a kind cluster for e2e tests.
-	./tests/e2e/setup/create-cluster.sh ${E2E_CLUSTER_NAME} v${KUBERNETES_VERSION}
+	./tests/e2e/setup/create-cluster.sh ${E2E_CLUSTER_NAME} v${E2E_KUBERNETES_VERSION}
 
 .PHONY: e2e
 e2e: create-e2e-cluster ## Run e2e tests.
