@@ -17,7 +17,6 @@ package greptimedbstandalone
 import (
 	"context"
 	"errors"
-	"fmt"
 	"time"
 
 	"github.com/google/go-cmp/cmp"
@@ -76,6 +75,7 @@ func Setup(mgr ctrl.Manager, o *options.Options) error {
 // +kubebuilder:rbac:groups=core,resources=secrets,verbs=get;list;watch;
 // +kubebuilder:rbac:groups=core,resources=configmaps,verbs=get;list;watch;create;update;
 // +kubebuilder:rbac:groups=core,resources=events,verbs=get;list;watch;create;patch;
+// +kubebuilder:rbac:groups=events.k8s.io,resources=events,verbs=create;patch;
 // +kubebuilder:rbac:groups=core,resources=persistentvolumeclaims,verbs=get;list;watch;create;update;delete;
 // +kubebuilder:rbac:groups=apps,resources=statefulsets,verbs=get;list;watch;create;update;patch;delete
 // +kubebuilder:rbac:groups=monitoring.coreos.com,resources=podmonitors,verbs=get;list;watch;create;update;patch;delete
@@ -95,7 +95,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	defer func() {
 		if err != nil {
-			r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "ReconcileError", "", fmt.Sprintf("Reconcile error: %v", err))
+			r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "ReconcileError", "Reconcile", "Reconcile error: %v", err)
 			if err := r.setStandaloneStatus(ctx, standalone, v1alpha1.PhaseError); err != nil && !k8serrors.IsNotFound(err) {
 				klog.Errorf("Failed to update status: %v", err)
 				return
@@ -109,32 +109,32 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	if err = r.addFinalizer(ctx, standalone); err != nil {
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "AddFinalizerFailed", "", fmt.Sprintf("Add finalizer failed: %v", err))
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "AddFinalizerFailed", "Reconcile", "Add finalizer failed: %v", err)
 		return ctrl.Result{}, err
 	}
 
 	if !r.EnableAdmissionWebhook {
 		if err = standalone.Validate(); err != nil {
-			r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "InvalidStandalone", "", fmt.Sprintf("Invalid standalone: %v", err))
+			r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "InvalidStandalone", "Reconcile", "Invalid standalone: %v", err)
 			return ctrl.Result{}, err
 		}
 	}
 
 	if err = standalone.Check(ctx, r.Client); err != nil {
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "InvalidStandalone", "", fmt.Sprintf("Invalid standalone: %v", err))
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "InvalidStandalone", "Reconcile", "Invalid standalone: %v", err)
 		return ctrl.Result{}, err
 	}
 
 	originalObject := standalone.DeepCopy()
 	if err = standalone.SetDefaults(); err != nil {
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "SetDefaultValuesFailed", "", fmt.Sprintf("Set default values failed: %v", err))
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "SetDefaultValuesFailed", "Reconcile", "Set default values failed: %v", err)
 		return ctrl.Result{}, err
 	}
 
 	if !cmp.Equal(originalObject.Spec, standalone.Spec) {
 		// Update the default values to the standalone spec if it is not set.
 		if err = r.Update(ctx, standalone); err != nil {
-			r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "UpdateStandaloneFailed", "", fmt.Sprintf("Update standalone failed: %v", err))
+			r.Recorder.Eventf(standalone, nil, corev1.EventTypeWarning, "UpdateStandaloneFailed", "Reconcile", "Update standalone failed: %v", err)
 			return ctrl.Result{}, err
 		}
 	}
@@ -253,13 +253,13 @@ func (r *Reconciler) setStandaloneStatus(ctx context.Context, standalone *v1alph
 func (r *Reconciler) recordNormalEventByPhase(standalone *v1alpha1.GreptimeDBStandalone) {
 	switch standalone.Status.StandalonePhase {
 	case v1alpha1.PhaseStarting:
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "StartingStandalone", "", "Standalone is starting")
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "StartingStandalone", "Reconcile", "Standalone is starting")
 	case v1alpha1.PhaseRunning:
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "StandaloneIsReady", "", "Standalone is ready")
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "StandaloneIsReady", "Reconcile", "Standalone is ready")
 	case v1alpha1.PhaseUpdating:
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "UpdatingStandalone", "", "Standalone is updating")
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "UpdatingStandalone", "Reconcile", "Standalone is updating")
 	case v1alpha1.PhaseTerminating:
-		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "Terminatingstandalone", "", "Standalone is terminating")
+		r.Recorder.Eventf(standalone, nil, corev1.EventTypeNormal, "Terminatingstandalone", "Reconcile", "Standalone is terminating")
 	}
 }
 
