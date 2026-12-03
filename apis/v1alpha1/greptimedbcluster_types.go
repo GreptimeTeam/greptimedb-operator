@@ -1169,8 +1169,11 @@ type DatanodeStatus struct {
 	// ReadyReplicas is the number of ready replicas of the datanode.
 	ReadyReplicas int32 `json:"readyReplicas"`
 
-	// Draining lists the datanodes that are currently being drained to be
-	// removed from the cluster.
+	// Draining lists the datanodes that are currently being drained, plus any
+	// nodes whose drain already completed during the current scale-down. The
+	// completed entries (status Done) are kept so a multi-node scale-down does
+	// not resubmit a drain for a node it has already drained; they are cleared
+	// once the operation finishes.
 	// +optional
 	Draining []DatanodeDrainStatus `json:"draining,omitempty"`
 

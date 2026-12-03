@@ -1079,3 +1079,38 @@ func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
 		t.Fatalf("metasrv calls = %d, want 0 before the deadline", calls)
 	}
 }
+
+func TestDrainNodeSkipsAlreadyDrainedNode(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// A node whose drain completed in a previous reconcile stays in the tracker
+	// with a Done status; drainNode must not resubmit a drain for it.
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1", status: common.ProcedureStateDone}}}
+
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if !drained {
+		t.Fatal("drainNode() drained = false, want true for an already-drained node")
+	}
+	if err != nil {
+		t.Fatalf("drainNode() error = %v, want nil", err)
+	}
+	if calls != 0 {
+		t.Fatalf("metasrv calls = %d, want 0 for an already-drained node", calls)
+	}
+}

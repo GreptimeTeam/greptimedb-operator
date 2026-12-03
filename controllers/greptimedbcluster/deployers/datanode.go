@@ -531,6 +531,12 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.Grep
 	}
 
 	proc, ok := tracker.get(nodeID)
+	if ok && proc.status == common.ProcedureStateDone {
+		// The node was drained in a previous reconcile. The completed drain is
+		// kept in the tracker so a multi-node scale-down does not resubmit a
+		// no-op drain for this node while another node is still draining.
+		return true, nil
+	}
 	if !ok || proc.procedureID == "" {
 		id, err := common.SubmitDatanodeDrain(ctx, metaURL, nodeID, targetNodeID)
 		if err != nil {
@@ -557,7 +563,13 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.Grep
 
 	switch status {
 	case common.ProcedureStateDone:
-		tracker.delete(nodeID)
+		// Keep the completed drain in the tracker with a terminal status instead
+		// of deleting it. A multi-node scale-down re-runs drainNode for every
+		// remaining ordinal on each reconcile; without the Done marker it would
+		// resubmit a no-op drain for the already-drained node while the others
+		// are still draining. The marker is dropped when the tracker is reset
+		// for the next operation or cleared on scale-up.
+		tracker.put(nodeID, drainProc{procedureID: proc.procedureID, status: common.ProcedureStateDone})
 		// The node drained, so reset the retry backoff. The caller persists the
 		// reset together with the tracker update.
 		cluster.Status.Datanode.DrainFailures = 0
