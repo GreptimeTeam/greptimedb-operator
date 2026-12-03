@@ -177,6 +177,46 @@ func (h *Helper) CleanEtcdData(ctx context.Context) error {
 	return nil
 }
 
+// ListS3Objects lists the objects under the given bucket/prefix in the rustfs
+// S3-compatible storage by running a one-shot aws-cli pod. It returns the
+// stdout of `aws s3 ls --recursive`.
+func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) (string, error) {
+	const (
+		s3CredentialsSecret = "s3-credentials"
+		s3Endpoint          = "http://rustfs-svc.rustfs.svc.cluster.local:9000"
+		s3Region            = "ap-southeast-1"
+		awsCliImage         = "amazon/aws-cli:2.24.0"
+	)
+
+	secret := new(corev1.Secret)
+	if err := h.Get(ctx, client.ObjectKey{Namespace: "default", Name: s3CredentialsSecret}, secret); err != nil {
+		return "", fmt.Errorf("get %s secret: %w", s3CredentialsSecret, err)
+	}
+
+	accessKey := string(secret.Data["access-key-id"])
+	secretKey := string(secret.Data["secret-access-key"])
+
+	// A unique pod name avoids collisions with a stale pod from a previous run.
+	podName := fmt.Sprintf("aws-cli-list-%d", rand.Int())
+	cmd := exec.CommandContext(ctx, "kubectl",
+		"run", podName, "--namespace", "default", "--rm", "-i", "--restart=Never",
+		"--image="+awsCliImage,
+		"--env=AWS_ACCESS_KEY_ID="+accessKey,
+		"--env=AWS_SECRET_ACCESS_KEY="+secretKey,
+		"--env=AWS_DEFAULT_REGION="+s3Region,
+		"--env=AWS_EC2_METADATA_DISABLED=true",
+		"--command", "--",
+		"aws", "--endpoint-url", s3Endpoint,
+		"s3", "ls", "s3://"+bucket+"/"+prefix+"/", "--recursive",
+	)
+
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		return "", fmt.Errorf("aws-cli list failed: %w: %s", err, string(out))
+	}
+	return string(out), nil
+}
+
 // LoadCR loads the CR from the input yaml file and unmarshals it into the given object.
 func (h *Helper) LoadCR(inputFile string, dstObject client.Object) error {
 	data, err := os.ReadFile(inputFile)
