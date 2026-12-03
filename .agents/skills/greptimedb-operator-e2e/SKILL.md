@@ -50,15 +50,10 @@ directly. The GreptimeDB image is hardcoded as `GREPTIMEDB_IMAGE` inside
 ## 3. Reuse an existing cluster and run only one spec
 
 When the cluster is already up (the slow part is the setup), run the ginkgo
-suite directly with a focus regex:
-
-```bash
-go test -v ./tests/e2e/... -ginkgo.focus 'drain (scatter|rotate) rolling upgrade'
-```
-
-List the top-level specs with `-ginkgo.dry-run -ginkgo.v` and check the spec
-name before writing a focus regex (a focus of just `drain rolling upgrade`
-matches nothing — the policy sits between `drain` and `rolling`).
+suite directly with a focus regex. List the top-level specs with
+`-ginkgo.dry-run -ginkgo.v` and check the spec name before writing a focus
+regex (a focus of just `drain rolling upgrade` matches nothing — the policy
+sits between `drain` and `rolling`).
 
 The suite's Go client reads `~/.kube/config`, but its `CleanEtcdData` and
 `PortForward` helpers shell out to `kubectl` without `--kubeconfig`, so they
