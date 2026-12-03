@@ -28,7 +28,7 @@ endif
 MANIFESTS_DIR = ./manifests
 
 # Use the kubernetes version to run the tests.
-KUBERNETES_VERSION = 1.32.0
+KUBERNETES_VERSION = 1.35.0
 
 # Arguments for running the e2e.
 E2E_CLUSTER_NAME ?= greptimedb-operator-e2e
@@ -247,10 +247,10 @@ CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
 
 ## Tool Versions
 KUSTOMIZE_VERSION ?= v5.5.0
-CONTROLLER_TOOLS_VERSION ?= v0.17.2
+CONTROLLER_TOOLS_VERSION ?= v0.20.1
 CRD_REF_DOCS_VERSION ?= v0.2.0
 GOLANGCI_LINT_VERSION ?= v2.1.6
-SETUP_ENVTEST_VERSION ?= release-0.20
+SETUP_ENVTEST_VERSION ?= release-0.23
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.

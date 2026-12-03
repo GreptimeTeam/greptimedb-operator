@@ -25,7 +25,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	k8serrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/runtime"
-	"k8s.io/client-go/tools/record"
+	"k8s.io/client-go/tools/events"
 	"k8s.io/klog/v2"
 	ctrl "sigs.k8s.io/controller-runtime"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -55,7 +55,7 @@ type Reconciler struct {
 
 	Scheme           *runtime.Scheme
 	Deployers        []deployer.Deployer
-	Recorder         record.EventRecorder
+	Recorder         events.EventRecorder
 	MetricsCollector *metrics.MetricsCollector
 }
 
@@ -65,7 +65,7 @@ func Setup(mgr ctrl.Manager, o *options.Options) error {
 
 		Client:   mgr.GetClient(),
 		Scheme:   mgr.GetScheme(),
-		Recorder: mgr.GetEventRecorderFor("greptimedbcluster-controller"),
+		Recorder: mgr.GetEventRecorder("greptimedbcluster-controller"),
 	}
 
 	metricsCollector, err := metrics.NewMetricsCollector()
@@ -126,7 +126,7 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 
 	defer func() {
 		if err != nil {
-			r.Recorder.Event(cluster, corev1.EventTypeWarning, "ReconcileError", fmt.Sprintf("Reconcile error: %v", err))
+			r.Recorder.Eventf(cluster, nil, corev1.EventTypeWarning, "ReconcileError", "", fmt.Sprintf("Reconcile error: %v", err))
 			if err := r.updateClusterStatus(ctx, cluster, v1alpha1.PhaseError); err != nil && !k8serrors.IsNotFound(err) {
 				klog.Errorf("Failed to update status: %v", err)
 				return
@@ -140,32 +140,32 @@ func (r *Reconciler) Reconcile(ctx context.Context, req ctrl.Request) (ctrl.Resu
 	}
 
 	if err = r.addFinalizer(ctx, cluster); err != nil {
-		r.Recorder.Event(cluster, corev1.EventTypeWarning, "AddFinalizerFailed", fmt.Sprintf("Add finalizer failed: %v", err))
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeWarning, "AddFinalizerFailed", "", fmt.Sprintf("Add finalizer failed: %v", err))
 		return ctrl.Result{}, err
 	}
 
 	if !r.EnableAdmissionWebhook {
 		if err = cluster.Validate(); err != nil {
-			r.Recorder.Event(cluster, corev1.EventTypeWarning, "InvalidCluster", fmt.Sprintf("Invalid cluster: %v", err))
+			r.Recorder.Eventf(cluster, nil, corev1.EventTypeWarning, "InvalidCluster", "", fmt.Sprintf("Invalid cluster: %v", err))
 			return ctrl.Result{}, err
 		}
 	}
 
 	if err = cluster.Check(ctx, r.Client); err != nil {
-		r.Recorder.Event(cluster, corev1.EventTypeWarning, "InvalidCluster", fmt.Sprintf("Invalid cluster: %v", err))
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeWarning, "InvalidCluster", "", fmt.Sprintf("Invalid cluster: %v", err))
 		return ctrl.Result{}, err
 	}
 
 	originalObject := cluster.DeepCopy()
 	if err = cluster.SetDefaults(); err != nil {
-		r.Recorder.Event(cluster, corev1.EventTypeWarning, "SetDefaultValuesFailed", fmt.Sprintf("Set default values failed: %v", err))
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeWarning, "SetDefaultValuesFailed", "", fmt.Sprintf("Set default values failed: %v", err))
 		return ctrl.Result{}, err
 	}
 
 	if !cmp.Equal(originalObject.Spec, cluster.Spec) {
 		// Update the default values to the cluster spec if it is not set.
 		if err = r.Update(ctx, cluster); err != nil {
-			r.Recorder.Event(cluster, corev1.EventTypeWarning, "UpdateClusterFailed", fmt.Sprintf("Update cluster failed: %v", err))
+			r.Recorder.Eventf(cluster, nil, corev1.EventTypeWarning, "UpdateClusterFailed", "", fmt.Sprintf("Update cluster failed: %v", err))
 			return ctrl.Result{}, err
 		}
 	}
@@ -338,13 +338,13 @@ func (r *Reconciler) updateClusterStatus(ctx context.Context, cluster *v1alpha1.
 func (r *Reconciler) recordNormalEventByPhase(cluster *v1alpha1.GreptimeDBCluster) {
 	switch cluster.Status.ClusterPhase {
 	case v1alpha1.PhaseStarting:
-		r.Recorder.Event(cluster, corev1.EventTypeNormal, "StartingCluster", "Cluster is starting")
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeNormal, "StartingCluster", "", "Cluster is starting")
 	case v1alpha1.PhaseRunning:
-		r.Recorder.Event(cluster, corev1.EventTypeNormal, "ClusterIsReady", "Cluster is ready")
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeNormal, "ClusterIsReady", "", "Cluster is ready")
 	case v1alpha1.PhaseUpdating:
-		r.Recorder.Event(cluster, corev1.EventTypeNormal, "UpdatingCluster", "Cluster is updating")
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeNormal, "UpdatingCluster", "", "Cluster is updating")
 	case v1alpha1.PhaseTerminating:
-		r.Recorder.Event(cluster, corev1.EventTypeNormal, "TerminatingCluster", "Cluster is terminating")
+		r.Recorder.Eventf(cluster, nil, corev1.EventTypeNormal, "TerminatingCluster", "", "Cluster is terminating")
 	}
 }
 
