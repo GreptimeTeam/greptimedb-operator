@@ -438,8 +438,9 @@ func (in *FrontendSpec) GetAuditLog() *AuditLogSpec {
 type RollingUpdatePolicy string
 
 const (
-	// RollingUpdatePolicyScatter lets metasrv scatter the migrated regions to
-	// any available datanode. This is the default policy.
+	// RollingUpdatePolicyScatter submits the drain without a pinned target, so
+	// metasrv decides where to place the migrated regions. This is the default
+	// policy.
 	RollingUpdatePolicyScatter RollingUpdatePolicy = "scatter"
 
 	// RollingUpdatePolicyRotate pins the migrated regions to the temp datanode
@@ -457,10 +458,11 @@ type DatanodeRollingUpdateSpec struct {
 	Enabled bool `json:"enabled,omitempty"`
 
 	// Policy defines how leader regions are placed when migrating. Scatter
-	// (default) lets metasrv scatter regions to any available node; Rotate pins
-	// regions to the temp datanode group for a rolling upgrade. Rotate deletes
-	// the temp group after draining its leaders, so cleaning up the temp group's
-	// follower replicas requires meta.enableRegionFailover.
+	// (default) submits the drain without a pinned target and lets metasrv
+	// decide the destination; Rotate pins regions to the temp datanode group
+	// for a rolling upgrade. Rotate deletes the temp group after draining its
+	// leaders, so cleaning up the temp group's follower replicas requires
+	// meta.enableRegionFailover.
 	// +kubebuilder:validation:Enum=scatter;rotate
 	// +optional
 	Policy RollingUpdatePolicy `json:"policy,omitempty"`
