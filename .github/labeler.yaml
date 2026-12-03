@@ -1,3 +1,7 @@
+agent:
+  - changed-files:
+      - any-glob-to-any-file: [.agents/**, .claude/**]
+
 docker:
   - changed-files:
       - any-glob-to-any-file: docker/**
