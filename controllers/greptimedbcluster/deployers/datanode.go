@@ -16,6 +16,7 @@ package deployers
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"path"
@@ -666,8 +667,10 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 
 	if ru.Ordinal < 0 {
 		// All formal datanodes have been drained and restarted. Clear the retry
-		// state so the next unrelated operation starts with a fresh backoff.
+		// state and the completed-drain markers so the next unrelated operation
+		// starts with a fresh backoff and an empty draining list.
 		cluster.Status.Datanode.RollingUpgrade = nil
+		cluster.Status.Datanode.Draining = nil
 		cluster.Status.Datanode.DrainFailures = 0
 		cluster.Status.Datanode.DrainRetryAt = nil
 		return d.persistRollingUpgrade(ctx, cluster, nil)
@@ -944,6 +947,7 @@ func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v
 			return err
 		}
 		cluster.Status.Datanode.RollingUpgrade = nil
+		cluster.Status.Datanode.Draining = nil
 		cluster.Status.Datanode.DrainFailures = 0
 		cluster.Status.Datanode.DrainRetryAt = nil
 		return d.persistRollingUpgrade(ctx, cluster, nil)
@@ -1382,9 +1386,29 @@ func (d *DatanodeDeployer) deleteStorage(ctx context.Context, namespace, resourc
 	return nil
 }
 
-// isOldPodRestart checks if the existed pod needs to be restarted. For convenience, we only compare the necessary fields.
-// TODO(zyy17): Do we have a easy way to implement this?
+// isOldPodRestart reports whether the existing pods must be restarted because
+// the operator changed the pod template. It compares the pod templates recorded
+// in the operator's last-applied spec annotation — the templates exactly as the
+// operator generated them — rather than the persisted object, whose pod template
+// has been mutated by API-server defaulting (terminationMessagePath,
+// imagePullPolicy, dnsPolicy, ...). A full DeepEqual over the generated
+// templates catches every pod-restarting change (image, command, args, env,
+// probes, lifecycle, securityContext, volumes, tolerations, sidecars, ...)
+// without false positives from defaulted fields.
 func (d *DatanodeDeployer) isOldPodRestart(new, old appsv1.StatefulSet) bool {
+	if oldTemplate, ok := lastAppliedTemplate(old); ok {
+		if newTemplate, ok := lastAppliedTemplate(new); ok {
+			return !reflect.DeepEqual(newTemplate, oldTemplate)
+		}
+	}
+	return isOldPodRestartSelective(new, old)
+}
+
+// isOldPodRestartSelective is the legacy fallback for objects created before the
+// last-applied spec annotation existed. It compares only the fields the builder
+// sets explicitly so API-server defaults do not trigger a spurious restart, at
+// the cost of missing a few pod-restarting changes.
+func isOldPodRestartSelective(new, old appsv1.StatefulSet) bool {
 	var (
 		newPodTemplate = new.Spec.Template
 		oldPodTemplate = old.Spec.Template
@@ -1422,6 +1446,22 @@ func (d *DatanodeDeployer) isOldPodRestart(new, old appsv1.StatefulSet) bool {
 	}
 
 	return false
+}
+
+// lastAppliedTemplate returns the pod template recorded in the operator's
+// last-applied spec annotation, and whether the annotation was present and
+// parseable.
+func lastAppliedTemplate(sts appsv1.StatefulSet) (corev1.PodTemplateSpec, bool) {
+	specStr := sts.Annotations[deployer.LastAppliedResourceSpec]
+	if specStr == "" {
+		return corev1.PodTemplateSpec{}, false
+	}
+
+	var spec appsv1.StatefulSetSpec
+	if err := json.Unmarshal([]byte(specStr), &spec); err != nil {
+		return corev1.PodTemplateSpec{}, false
+	}
+	return spec.Template, true
 }
 
 func (d *DatanodeDeployer) shouldUseMaintenanceMode(cluster *v1alpha1.GreptimeDBCluster) bool {

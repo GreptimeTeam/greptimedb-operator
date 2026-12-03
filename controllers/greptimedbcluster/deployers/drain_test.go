@@ -517,6 +517,71 @@ func TestIsOldPodRestartIgnoresDefaultedFieldRefAPIVersion(t *testing.T) {
 	}
 }
 
+func TestIsOldPodRestartUsesLastAppliedTemplate(t *testing.T) {
+	makeSts := func(template corev1.PodTemplateSpec) *appsv1.StatefulSet {
+		spec := appsv1.StatefulSetSpec{Template: template}
+		data, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(data)},
+			},
+			Spec: spec,
+		}
+	}
+
+	base := func() corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"e2e.greptime.io/rolling": "v1"}},
+			Spec: corev1.PodSpec{
+				InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+				Containers:     []corev1.Container{{Name: "main", Image: "db:v1"}},
+			},
+		}
+	}
+
+	d := &DatanodeDeployer{}
+
+	t.Run("identical templates do not restart", func(t *testing.T) {
+		if d.isOldPodRestart(*makeSts(base()), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = true for identical templates, want false")
+		}
+	})
+
+	// The following three fields are not compared by the legacy selective
+	// fallback; the last-applied-template comparison must catch them.
+	t.Run("lifecycle change restarts", func(t *testing.T) {
+		new := base()
+		new.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{
+			PreStop: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"sleep", "5"}}},
+		}
+		if !d.isOldPodRestart(*makeSts(new), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = false for lifecycle change, want true")
+		}
+	})
+
+	t.Run("securityContext change restarts", func(t *testing.T) {
+		new := base()
+		new.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{RunAsUser: ptr.To(int64(1000))}
+		if !d.isOldPodRestart(*makeSts(new), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = false for securityContext change, want true")
+		}
+	})
+
+	t.Run("volume change restarts", func(t *testing.T) {
+		new := base()
+		new.Spec.Volumes = append(new.Spec.Volumes, corev1.Volume{
+			Name:         "extra",
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		})
+		if !d.isOldPodRestart(*makeSts(new), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = false for volume change, want true")
+		}
+	})
+}
+
 func TestRollingUpgradePartition(t *testing.T) {
 	tests := []struct {
 		name string
