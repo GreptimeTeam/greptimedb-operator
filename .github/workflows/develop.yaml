@@ -20,6 +20,8 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - '.agents/**'
+      - '.claude/**'
       - '.dockerignore'
       - '.gitignore'
       - '.github/workflows/release.yaml'
@@ -30,6 +32,8 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**.md'
+      - '.agents/**'
+      - '.claude/**'
       - '.dockerignore'
       - '.gitignore'
       - '.github/workflows/release.yaml'
