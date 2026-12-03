@@ -411,7 +411,31 @@ func (d *DatanodeDeployer) markDatanodeSchedulable(ctx context.Context, cluster 
 		}
 		return d.retryDrain(ctx, cluster, err)
 	}
+
+	// The node is schedulable again and can own leaders, so a completed-drain
+	// marker recorded for it (e.g. by a previous rolling upgrade) is stale.
+	// Clear it so a later drain operation re-drains the node instead of trusting
+	// the stale marker. The caller persists the status.
+	d.clearDrainMarker(cluster, nodeID)
 	return nil
+}
+
+// clearDrainMarker removes the completed-drain entry for nodeID from the
+// in-memory tracker and the in-memory draining status. The caller persists the
+// status (persistRollingUpgrade or clearDrainState), so a failed status write
+// retries the whole operation instead of leaving the marker half-cleared.
+func (d *DatanodeDeployer) clearDrainMarker(cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) {
+	tracker := d.getDrainTracker(cluster)
+	tracker.delete(nodeID)
+
+	draining := cluster.Status.Datanode.Draining
+	kept := make([]v1alpha1.DatanodeDrainStatus, 0, len(draining))
+	for _, s := range draining {
+		if s.NodeID != nodeID {
+			kept = append(kept, s)
+		}
+	}
+	cluster.Status.Datanode.Draining = kept
 }
 
 func (d *DatanodeDeployer) isDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) bool {
@@ -463,6 +487,14 @@ func (d *DatanodeDeployer) ensureDatanodeScaleSafety(ctx context.Context, cluste
 		}
 	case newReplicas > oldReplicas:
 		return d.markScaleUpPodsSchedulable(ctx, cluster, newSts, oldReplicas, newReplicas)
+	default:
+		// Replica counts match. A scale-down that completed on a previous
+		// reconcile has now taken effect, so the completed-drain markers it left
+		// in status are stale. Clear them, but only when no rolling upgrade is in
+		// progress so an in-flight rolling-upgrade drain entry is not dropped.
+		if cluster.Status.Datanode.RollingUpgrade == nil {
+			return d.clearDrainState(ctx, cluster)
+		}
 	}
 
 	return nil
@@ -1387,27 +1419,33 @@ func (d *DatanodeDeployer) deleteStorage(ctx context.Context, namespace, resourc
 }
 
 // isOldPodRestart reports whether the existing pods must be restarted because
-// the operator changed the pod template. It compares the pod templates recorded
-// in the operator's last-applied spec annotation — the templates exactly as the
-// operator generated them — rather than the persisted object, whose pod template
-// has been mutated by API-server defaulting (terminationMessagePath,
-// imagePullPolicy, dnsPolicy, ...). A full DeepEqual over the generated
-// templates catches every pod-restarting change (image, command, args, env,
-// probes, lifecycle, securityContext, volumes, tolerations, sidecars, ...)
-// without false positives from defaulted fields.
+// the pod template is going to change. It checks two things:
+//
+//  1. An operator-intended change: the generated templates recorded in the
+//     last-applied spec annotation differ. A full DeepEqual over these
+//     operator-generated templates catches every field without false positives
+//     from API-server defaulting.
+//  2. Out-of-band drift of the live template: someone changed the live
+//     StatefulSet template (e.g. an image) without going through the operator.
+//     The patch below restores the generated template, which triggers a
+//     rollout. The selective comparison against the live template catches that
+//     for the fields the builder sets explicitly.
 func (d *DatanodeDeployer) isOldPodRestart(new, old appsv1.StatefulSet) bool {
 	if oldTemplate, ok := lastAppliedTemplate(old); ok {
 		if newTemplate, ok := lastAppliedTemplate(new); ok {
-			return !reflect.DeepEqual(newTemplate, oldTemplate)
+			if !reflect.DeepEqual(newTemplate, oldTemplate) {
+				return true
+			}
 		}
 	}
 	return isOldPodRestartSelective(new, old)
 }
 
-// isOldPodRestartSelective is the legacy fallback for objects created before the
-// last-applied spec annotation existed. It compares only the fields the builder
-// sets explicitly so API-server defaults do not trigger a spurious restart, at
-// the cost of missing a few pod-restarting changes.
+// isOldPodRestartSelective compares the generated pod template against the live
+// one for the fields the builder sets explicitly. It detects out-of-band drift
+// (and also works for objects created before the last-applied annotation
+// existed), while API-server defaults such as terminationMessagePath or
+// imagePullPolicy never make the two templates look different.
 func isOldPodRestartSelective(new, old appsv1.StatefulSet) bool {
 	var (
 		newPodTemplate = new.Spec.Template

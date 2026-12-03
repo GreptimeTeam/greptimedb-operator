@@ -1179,3 +1179,144 @@ func TestDrainNodeSkipsAlreadyDrainedNode(t *testing.T) {
 		t.Fatalf("metasrv calls = %d, want 0 for an already-drained node", calls)
 	}
 }
+
+func TestIsOldPodRestartDetectsOutOfBandDrift(t *testing.T) {
+	makeSts := func(template, appliedTemplate corev1.PodTemplateSpec) *appsv1.StatefulSet {
+		spec := appsv1.StatefulSetSpec{Template: appliedTemplate}
+		data, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(data)},
+			},
+			Spec: appsv1.StatefulSetSpec{Template: template},
+		}
+	}
+
+	base := func(image string) corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{
+			Spec: corev1.PodSpec{
+				InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+				Containers:     []corev1.Container{{Name: "main", Image: image}},
+			},
+		}
+	}
+
+	d := &DatanodeDeployer{}
+
+	// The last-applied annotations match (both v1), but the live template image
+	// drifted to v2 out-of-band. The patch restores v1, which triggers a
+	// rollout, so a restart must be reported.
+	new := makeSts(base("db:v1"), base("db:v1"))
+	old := makeSts(base("db:v2"), base("db:v1"))
+	if !d.isOldPodRestart(*new, *old) {
+		t.Fatal("isOldPodRestart() = false for out-of-band image drift, want true")
+	}
+
+	// No drift and no operator change: no restart.
+	new = makeSts(base("db:v1"), base("db:v1"))
+	old = makeSts(base("db:v1"), base("db:v1"))
+	if d.isOldPodRestart(*new, *old) {
+		t.Fatal("isOldPodRestart() = true for matching templates, want false")
+	}
+}
+
+func TestClearDrainMarker(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	cluster.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+		{NodeID: 7, ProcedureID: "p1", Status: common.ProcedureStateDone},
+		{NodeID: 8, ProcedureID: "p2", Status: common.ProcedureStateDone},
+	}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	d.clearDrainMarker(cluster, 7)
+
+	if len(cluster.Status.Datanode.Draining) != 1 || cluster.Status.Datanode.Draining[0].NodeID != 8 {
+		t.Fatalf("Draining after clearDrainMarker = %#v, want only node 8", cluster.Status.Datanode.Draining)
+	}
+}
+
+func TestEnsureDatanodeScaleSafetyClearsStaleDrain(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true},
+			},
+		},
+	}
+	cluster.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+		{NodeID: 1, ProcedureID: "p1", Status: common.ProcedureStateDone},
+		{NodeID: 2, ProcedureID: "p2", Status: common.ProcedureStateDone},
+	}
+
+	newSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-datanode", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))},
+	}
+	oldSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-datanode", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		Build()
+	// The fake client's structured-merge-diff validation does not support the
+	// uint64 node IDs in DatanodeDrainStatus, so status updates are no-ops here;
+	// the test asserts on the in-memory cluster status instead.
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	if err := d.ensureDatanodeScaleSafety(context.Background(), cluster, newSts, oldSts); err != nil {
+		t.Fatalf("ensureDatanodeScaleSafety() error = %v", err)
+	}
+
+	if len(cluster.Status.Datanode.Draining) != 0 {
+		t.Fatalf("Draining = %#v, want empty after scale-down took effect", cluster.Status.Datanode.Draining)
+	}
+}
+
+// statusNoopClient makes status updates no-ops so unit tests can observe the
+// in-memory status without the fake client's structured-merge-diff validation,
+// which does not support the uint64 fields in DatanodeDrainStatus.
+type statusNoopClient struct {
+	client.Client
+}
+
+func (c *statusNoopClient) Status() client.StatusWriter {
+	return statusNoopWriter{}
+}
+
+type statusNoopWriter struct{}
+
+func (statusNoopWriter) Create(_ context.Context, _ client.Object, _ client.Object, _ ...client.SubResourceCreateOption) error {
+	return nil
+}
+
+func (statusNoopWriter) Update(_ context.Context, _ client.Object, _ ...client.SubResourceUpdateOption) error {
+	return nil
+}
+
+func (statusNoopWriter) Patch(_ context.Context, _ client.Object, _ client.Patch, _ ...client.SubResourcePatchOption) error {
+	return nil
+}
+
+func (statusNoopWriter) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.SubResourceApplyOption) error {
+	return nil
+}
