@@ -50,12 +50,13 @@ func TestS3ObjectStorage(ctx context.Context, h *helper.Helper) {
 
 	waitRunning := func(c *greptimev1alpha1.GreptimeDBCluster) {
 		Eventually(func() error {
-			clusterPhase, err := h.GetPhase(ctx, c.Namespace, c.Name, new(greptimev1alpha1.GreptimeDBCluster))
-			if err != nil {
+			// Re-fetch c so it carries the API-server defaulted fields (e.g.
+			// PostgreSQLPort) needed by portForward below.
+			if err := h.Get(ctx, client.ObjectKeyFromObject(c), c); err != nil {
 				return err
 			}
-			if clusterPhase != greptimev1alpha1.PhaseRunning {
-				return fmt.Errorf("cluster is not running, current phase: %s", clusterPhase)
+			if c.Status.ClusterPhase != greptimev1alpha1.PhaseRunning {
+				return fmt.Errorf("cluster is not running, current phase: %s", c.Status.ClusterPhase)
 			}
 			return nil
 		}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
