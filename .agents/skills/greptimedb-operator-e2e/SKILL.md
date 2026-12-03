@@ -1,6 +1,11 @@
 ---
 name: greptimedb-operator-e2e
-description: Run or debug the GreptimeDB Operator end-to-end tests: create the kind cluster and dependencies via make e2e / tests/e2e/setup/create-cluster.sh, run a focused ginkgo spec, and diagnose failures with the diagnostic script and cluster logs. Use when asked to run e2e tests or investigate an e2e failure.
+description: >-
+  Run or debug the GreptimeDB Operator end-to-end tests: create the kind
+  cluster and dependencies via make e2e / tests/e2e/setup/create-cluster.sh,
+  run a focused ginkgo spec, and diagnose failures with the diagnostic script
+  and cluster logs. Use when asked to run e2e tests or investigate an e2e
+  failure.
 ---
 
 # GreptimeDB Operator E2E Tests
@@ -18,7 +23,7 @@ make e2e
 This first runs `create-e2e-cluster` (`tests/e2e/setup/create-cluster.sh`), which:
 
 1. starts a local Docker registry and builds/pushes the operator + initializer images,
-2. creates a `kind` cluster (`kindest/node:v${E2E_KUBERNETES_VERSION}`) with a
+2. creates a `kind` cluster (`kindest/node:v${KUBERNETES_VERSION}`) with a
    local registry mirror and dual-stack networking,
 3. deploys the operator plus the dependencies it needs (etcd, postgresql,
    mysql, kafka, rustfs),
@@ -33,9 +38,12 @@ Prerequisites on the control node: `docker`, `kind`, `kubectl`, `helm`.
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `E2E_CLUSTER_NAME` | `greptimedb-operator-e2e` | kind cluster name |
-| `E2E_KUBERNETES_VERSION` | Makefile default | `kindest/node` image version |
 | `E2E_TIMEOUT` | `20m` | `go test` timeout |
-| `GREPTIMEDB_IMAGE` | in `create-cluster.sh` | greptimedb image the tests deploy |
+
+The kind/Kubernetes version comes from `KUBERNETES_VERSION` in the `Makefile`
+(shared with envtest); `tests/e2e/setup/create-cluster.sh` defaults to
+`v1.32.3` when invoked directly. The GreptimeDB image is hardcoded as
+`GREPTIMEDB_IMAGE` inside `create-cluster.sh`; edit that file to change it.
 
 ## 3. Reuse an existing cluster and run only one spec
 
@@ -43,12 +51,19 @@ When the cluster is already up (the slow part is the setup), run the ginkgo
 suite directly with a focus regex:
 
 ```bash
-go test -v ./tests/e2e/... -ginkgo.focus 'drain rolling upgrade'
+go test -v ./tests/e2e/... -ginkgo.focus 'drain (scatter|rotate) rolling upgrade'
 ```
 
-List the top-level specs with `-ginkgo.dry-run -ginkgo.v`. The suite connects
-to the current kubeconfig context, so make sure `kubectl` points at the kind
-cluster (`kubectl config current-context` should be `kind-<cluster>`).
+List the top-level specs with `-ginkgo.dry-run -ginkgo.v` and check the spec
+name before writing a focus regex (a focus of just `drain rolling upgrade`
+matches nothing — the policy sits between `drain` and `rolling`).
+
+The suite always loads `~/.kube/config` (it ignores `$KUBECONFIG`), so point
+that file at the kind cluster and verify the context:
+
+```bash
+kubectl --kubeconfig ~/.kube/config config current-context   # should be kind-<cluster>
+```
 
 ## 4. Diagnose a failure
 
@@ -75,11 +90,25 @@ cluster (`kubectl config current-context` should be `kind-<cluster>`).
 ## 5. Local operator against an existing cluster
 
 For fast iteration, run the operator from the host instead of the in-cluster
-deployment, and port-forward the metasrv so drain calls reach it:
+deployment. Stop the deployed operator first so two controllers don't reconcile
+the same objects:
+
+```bash
+kubectl scale deployment/greptimedb-operator -n greptimedb-admin --replicas=0
+kubectl rollout status deployment/greptimedb-operator -n greptimedb-admin --timeout=60s
+```
+
+Then, in separate terminals, run the host operator and port-forward the metasrv
+so drain calls reach it:
 
 ```bash
 GREPTIMEDB_META_HTTP_SERVICE_URL=http://127.0.0.1:4000 make run
 kubectl port-forward -n default svc/<cluster>-meta 4000:4000
 ```
 
-Stop `make run` before `make test` (both bind `:8080` / `:9494`).
+Stop `make run` before `make test` (both bind `:8080` / `:9494`), then restore
+the in-cluster operator:
+
+```bash
+kubectl scale deployment/greptimedb-operator -n greptimedb-admin --replicas=1
+```

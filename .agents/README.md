@@ -11,6 +11,10 @@ Shared agent skills live in `.agents/skills`.
 - Claude Code reads the same skills through `.claude/skills`, which is a symlink
   to this directory.
 - Add or update shared skills under `.agents/skills/<skill-name>/SKILL.md`.
+- Each `SKILL.md` starts with a YAML frontmatter declaring a `name` that
+  matches the directory and a non-empty `description`. Quote the description
+  (or use a folded `>-` scalar) if it contains a colon, so it stays valid
+  YAML. `hack/check-agent-skills.sh` enforces this in CI.
 - If a new skill does not appear, restart the agent or start a new thread.
 
 ## Architecture invariants

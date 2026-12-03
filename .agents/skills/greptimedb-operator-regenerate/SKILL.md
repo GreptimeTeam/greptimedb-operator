@@ -38,14 +38,21 @@ git diff -- config/crd apis/v1alpha1/zz_generated.deepcopy.go pkg/client docs/ap
 
 ## 3. Run the same checks CI runs
 
+Stage or commit the intended changes first and leave no unrelated unstaged
+extras: `check-client-generation` and `check-api-docs` use an unscoped
+`git diff --quiet`, so they fail on the API source edit itself unless it is
+already staged. CI runs from a clean commit for the same reason.
+
 ```bash
+git add apis/v1alpha1
 make check-code-generation
 make check-client-generation
 make check-api-docs
 ```
 
 Each regenerates its target and fails on any remaining diff. Run them until all
-three are clean.
+three are clean; a newly appearing unstaged diff then means the generators are
+out of date, not the edit you just made.
 
 ## 4. Commit everything together
 

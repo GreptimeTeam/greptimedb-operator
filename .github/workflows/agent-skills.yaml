@@ -20,6 +20,8 @@ on:
     paths:
       - '.agents/**'
       - '.claude/**'
+      - 'hack/check-agent-skills.sh'
+      - 'hack/check-agent-skills/**'
 
 jobs:
   check-skills:
@@ -28,6 +30,11 @@ jobs:
     steps:
       - name: Checkout sources
         uses: actions/checkout@v4
+
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: '1.25.14'
 
       - name: Check agent skills format
         shell: bash
