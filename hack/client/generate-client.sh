@@ -14,11 +14,13 @@ BOILERPLATE_FILE=hack/boilerplate.go.txt
 # The Go bin directory which to download the *-gen binaries.
 GOBIN=$(pwd)/bin
 
-# The code generator version.
-CODE_GENERATOR_VERSION=v0.32.5
+# The code generator version. Keep in sync with k8s.io/code-generator in go.mod.
+CODE_GENERATOR_VERSION=v0.35.11
 
-# The local path of the kube_codegen.sh.
-KUBE_CODEGEN_SCRIPT="${GOBIN}/kube_codegen.sh"
+# The local path of the kube_codegen.sh. The version is part of the filename so
+# changing CODE_GENERATOR_VERSION re-downloads the script instead of reusing a
+# stale cached copy.
+KUBE_CODEGEN_SCRIPT="${GOBIN}/kube_codegen-${CODE_GENERATOR_VERSION}.sh"
 
 # Create the Go bin directory if not exists.
 if [ ! -d "${GOBIN}" ]; then
