@@ -28,7 +28,12 @@ endif
 MANIFESTS_DIR = ./manifests
 
 # Use the kubernetes version to run the tests.
-KUBERNETES_VERSION = 1.32.0
+KUBERNETES_VERSION = 1.35.0
+
+# Kubernetes version used by the kind e2e cluster. Kept separate from
+# KUBERNETES_VERSION because envtest only publishes the .0 release while
+# kindest/node ships later patch releases.
+E2E_KUBERNETES_VERSION ?= 1.35.8
 
 # Arguments for running the e2e.
 E2E_CLUSTER_NAME ?= greptimedb-operator-e2e
@@ -100,7 +105,7 @@ vet: ## Run go vet against code.
 
 .PHONY: create-e2e-cluster
 create-e2e-cluster: ## Create a kind cluster for e2e tests.
-	./tests/e2e/setup/create-cluster.sh ${E2E_CLUSTER_NAME} v${KUBERNETES_VERSION}
+	./tests/e2e/setup/create-cluster.sh ${E2E_CLUSTER_NAME} v${E2E_KUBERNETES_VERSION}
 
 .PHONY: e2e
 e2e: create-e2e-cluster ## Run e2e tests.
@@ -246,11 +251,11 @@ GOLANGCI_LINT ?= $(LOCALBIN)/golangci-lint
 CRD_REF_DOCS ?= $(LOCALBIN)/crd-ref-docs
 
 ## Tool Versions
-KUSTOMIZE_VERSION ?= v5.5.0
-CONTROLLER_TOOLS_VERSION ?= v0.17.2
+KUSTOMIZE_VERSION ?= v5.8.3
+CONTROLLER_TOOLS_VERSION ?= v0.20.1
 CRD_REF_DOCS_VERSION ?= v0.2.0
 GOLANGCI_LINT_VERSION ?= v2.1.6
-SETUP_ENVTEST_VERSION ?= release-0.20
+SETUP_ENVTEST_VERSION ?= release-0.23
 
 .PHONY: kustomize
 kustomize: $(KUSTOMIZE) ## Download kustomize locally if necessary.

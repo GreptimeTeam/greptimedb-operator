@@ -16,9 +16,7 @@ package v1alpha1
 
 import (
 	"context"
-	"fmt"
 
-	"k8s.io/apimachinery/pkg/runtime"
 	ctrl "sigs.k8s.io/controller-runtime"
 	logf "sigs.k8s.io/controller-runtime/pkg/log"
 	"sigs.k8s.io/controller-runtime/pkg/webhook/admission"
@@ -28,50 +26,40 @@ import (
 var greptimedbstandalonelog = logf.Log.WithName("greptimedbstandalone-resource")
 
 func (r *GreptimeDBStandalone) SetupWebhookWithManager(mgr ctrl.Manager) error {
-	return ctrl.NewWebhookManagedBy(mgr).
-		For(r).
+	return ctrl.NewWebhookManagedBy(mgr, r).
+		WithValidator(r).
 		Complete()
 }
 
 // TODO(liyang): change verbs to "verbs=create;update;delete" if you want to enable deletion validation.
 //+kubebuilder:webhook:path=/validate-greptime-io-v1alpha1-greptimedbstandalone,mutating=false,failurePolicy=fail,sideEffects=None,groups=greptime.io,resources=greptimedbstandalones,verbs=create;update,versions=v1alpha1,name=vgreptimedbstandalone.kb.io,admissionReviewVersions=v1
 
-var _ admission.CustomValidator = &GreptimeDBStandalone{}
+var _ admission.Validator[*GreptimeDBStandalone] = &GreptimeDBStandalone{}
 
-// ValidateCreate implements webhook.Validator so a webhook will be registered for the type
-func (r *GreptimeDBStandalone) ValidateCreate(_ context.Context, obj runtime.Object) (admission.Warnings, error) {
-	greptimedbstandalonelog.Info("validate create", "name", r.Name)
+// ValidateCreate implements admission.Validator so a webhook will be registered for the type.
+func (r *GreptimeDBStandalone) ValidateCreate(_ context.Context, obj *GreptimeDBStandalone) (admission.Warnings, error) {
+	greptimedbstandalonelog.Info("validate create", "name", obj.Name)
 
-	_, ok := obj.(*GreptimeDBStandalone)
-	if !ok {
-		return nil, fmt.Errorf("unexpected type: %T", obj)
-	}
-
-	if err := r.Validate(); err != nil {
+	if err := obj.Validate(); err != nil {
 		return nil, err
 	}
 
 	return nil, nil
 }
 
-// ValidateUpdate implements webhook.Validator so a webhook will be registered for the type
-func (r *GreptimeDBStandalone) ValidateUpdate(_ context.Context, oldObj, newObj runtime.Object) (admission.Warnings, error) {
-	greptimedbstandalonelog.Info("validate update", "name", r.Name)
+// ValidateUpdate implements admission.Validator so a webhook will be registered for the type.
+func (r *GreptimeDBStandalone) ValidateUpdate(_ context.Context, _, newObj *GreptimeDBStandalone) (admission.Warnings, error) {
+	greptimedbstandalonelog.Info("validate update", "name", newObj.Name)
 
-	_, ok := newObj.(*GreptimeDBStandalone)
-	if !ok {
-		return nil, fmt.Errorf("unexpected type: %T", newObj)
-	}
-
-	if err := r.Validate(); err != nil {
+	if err := newObj.Validate(); err != nil {
 		return nil, err
 	}
 
 	return nil, nil
 }
 
-// ValidateDelete implements webhook.Validator so a webhook will be registered for the type
-func (r *GreptimeDBStandalone) ValidateDelete(_ context.Context, _ runtime.Object) (admission.Warnings, error) {
+// ValidateDelete implements admission.Validator so a webhook will be registered for the type.
+func (r *GreptimeDBStandalone) ValidateDelete(_ context.Context, _ *GreptimeDBStandalone) (admission.Warnings, error) {
 	// FIXME(liyang): Unnecessary validation when object deletion.
 	return nil, nil
 }
