@@ -40,11 +40,12 @@ git diff -- config/crd apis/v1alpha1/zz_generated.deepcopy.go pkg/client docs/ap
 
 Stage or commit the intended changes first and leave no unrelated unstaged
 extras: `check-client-generation` and `check-api-docs` use an unscoped
-`git diff --quiet`, so they fail on the API source edit itself unless it is
-already staged. CI runs from a clean commit for the same reason.
+`git diff --quiet`, so they fail on any unstaged file — the API source edit and
+its regenerated outputs alike — unless everything is already staged. CI runs
+from a clean commit for the same reason.
 
 ```bash
-git add apis/v1alpha1
+git add apis/v1alpha1 config manifests pkg/client docs/api-references
 make check-code-generation
 make check-client-generation
 make check-api-docs

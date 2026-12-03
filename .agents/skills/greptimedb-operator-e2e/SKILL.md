@@ -23,7 +23,7 @@ make e2e
 This first runs `create-e2e-cluster` (`tests/e2e/setup/create-cluster.sh`), which:
 
 1. starts a local Docker registry and builds/pushes the operator + initializer images,
-2. creates a `kind` cluster (`kindest/node:v${KUBERNETES_VERSION}`) with a
+2. creates a `kind` cluster (`kindest/node:v${E2E_KUBERNETES_VERSION}`) with a
    local registry mirror and dual-stack networking,
 3. deploys the operator plus the dependencies it needs (etcd, postgresql,
    mysql, kafka, rustfs),
@@ -38,12 +38,14 @@ Prerequisites on the control node: `docker`, `kind`, `kubectl`, `helm`.
 | Var | Default | Meaning |
 |-----|---------|---------|
 | `E2E_CLUSTER_NAME` | `greptimedb-operator-e2e` | kind cluster name |
+| `E2E_KUBERNETES_VERSION` | `1.35.8` | `kindest/node` image version |
 | `E2E_TIMEOUT` | `20m` | `go test` timeout |
 
-The kind/Kubernetes version comes from `KUBERNETES_VERSION` in the `Makefile`
-(shared with envtest); `tests/e2e/setup/create-cluster.sh` defaults to
-`v1.32.3` when invoked directly. The GreptimeDB image is hardcoded as
-`GREPTIMEDB_IMAGE` inside `create-cluster.sh`; edit that file to change it.
+`KUBERNETES_VERSION` (`1.35.0`) is for envtest only (envtest publishes just the
+`.0` release), while `E2E_KUBERNETES_VERSION` drives the kind cluster.
+`tests/e2e/setup/create-cluster.sh` defaults to `v1.35.8` when invoked
+directly. The GreptimeDB image is hardcoded as `GREPTIMEDB_IMAGE` inside
+`create-cluster.sh`; edit that file to change it.
 
 ## 3. Reuse an existing cluster and run only one spec
 
@@ -58,11 +60,16 @@ List the top-level specs with `-ginkgo.dry-run -ginkgo.v` and check the spec
 name before writing a focus regex (a focus of just `drain rolling upgrade`
 matches nothing — the policy sits between `drain` and `rolling`).
 
-The suite always loads `~/.kube/config` (it ignores `$KUBECONFIG`), so point
-that file at the kind cluster and verify the context:
+The suite's Go client reads `~/.kube/config`, but its `CleanEtcdData` and
+`PortForward` helpers shell out to `kubectl` without `--kubeconfig`, so they
+honor `$KUBECONFIG`. Export it and assert the context before `go test` in the
+same shell, so every `kubectl` call targets the kind cluster:
 
 ```bash
-kubectl --kubeconfig ~/.kube/config config current-context   # should be kind-<cluster>
+export KUBECONFIG="$HOME/.kube/config"
+[ "$(kubectl config current-context)" = "kind-${E2E_CLUSTER_NAME:-greptimedb-operator-e2e}" ] || exit 1
+
+go test -v ./tests/e2e/... -ginkgo.focus 'drain (scatter|rotate) rolling upgrade'
 ```
 
 ## 4. Diagnose a failure
@@ -90,8 +97,9 @@ kubectl --kubeconfig ~/.kube/config config current-context   # should be kind-<c
 ## 5. Local operator against an existing cluster
 
 For fast iteration, run the operator from the host instead of the in-cluster
-deployment. Stop the deployed operator first so two controllers don't reconcile
-the same objects:
+deployment. Run these commands in a shell with
+`export KUBECONFIG="$HOME/.kube/config"` set (see section 3). Stop the deployed
+operator first so two controllers don't reconcile the same objects:
 
 ```bash
 kubectl scale deployment/greptimedb-operator -n greptimedb-admin --replicas=0
