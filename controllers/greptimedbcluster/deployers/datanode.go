@@ -31,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -386,13 +387,33 @@ func (d *DatanodeDeployer) retryDrain(ctx context.Context, cluster *v1alpha1.Gre
 	// Persist the counter and deadline even though the caller also persists the
 	// drain tracker, so failure paths that return without a tracker update
 	// (e.g. mark-schedulable) still record the backoff before the operator can
-	// restart. This write re-enqueues the cluster, but drainRetryAllowed gates
-	// the next metasrv call until DrainRetryAt.
-	if perr := UpdateStatus(ctx, cluster, d.Client); perr != nil {
+	// restart. This write re-enqueues the cluster, but drainRetryDelay gates the
+	// next metasrv call until DrainRetryAt.
+	if perr := d.persistDrainRetryState(ctx, cluster); perr != nil {
 		klog.Errorf("Failed to persist drain retry state: %s", perr)
 	}
 
 	return &deployer.RetryError{After: after, Cause: err}
+}
+
+// persistDrainRetryState persists only the drain retry fields, preserving the
+// current draining list. Persisting the whole status here would race with
+// persistDrainStatus (which drops the failed procedure) and could resurrect a
+// dead procedure in status.datanode.draining.
+func (d *DatanodeDeployer) persistDrainRetryState(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
+	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		latest := new(v1alpha1.GreptimeDBCluster)
+		if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
+			return err
+		}
+		latest.Status.Datanode.DrainFailures = cluster.Status.Datanode.DrainFailures
+		if cluster.Status.Datanode.DrainRetryAt != nil {
+			latest.Status.Datanode.DrainRetryAt = cluster.Status.Datanode.DrainRetryAt.DeepCopy()
+		} else {
+			latest.Status.Datanode.DrainRetryAt = nil
+		}
+		return d.Status().Update(ctx, latest)
+	})
 }
 
 // drainRetryDelay returns the remaining time until the next drain retry is
@@ -600,6 +621,13 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.Grep
 
 	status, procError, err := common.ProcedureStatus(ctx, metaURL, proc.procedureID)
 	if err != nil {
+		if stderrors.Is(err, common.ErrDatanodeDrainProcedureNotFound) {
+			// metasrv garbage-collected the procedure after it finished or failed.
+			// Drop the dead procedure so the next reconcile resubmits a fresh
+			// drain, and apply the failed-class backoff.
+			tracker.delete(nodeID)
+			return false, d.retryDrain(ctx, cluster, fmt.Errorf("%w: procedure %s no longer exists", common.ErrDatanodeDrainFailed, proc.procedureID))
+		}
 		return false, d.retryDrain(ctx, cluster, err)
 	}
 	proc.status = status

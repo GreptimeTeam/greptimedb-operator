@@ -1408,3 +1408,62 @@ func (statusNoopWriter) Patch(_ context.Context, _ client.Object, _ client.Patch
 func (statusNoopWriter) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.SubResourceApplyOption) error {
 	return nil
 }
+
+func TestDrainNodeResubmitsWhenProcedureNotFound(t *testing.T) {
+	var submitCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			submitCalls++
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p-dead"})
+		case http.MethodGet:
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 1004, "error": "Procedure not found: p-dead"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p-dead", status: common.ProcedureStateRunning}}}
+
+	// Polling the dead procedure drops it from the tracker and backs off.
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if drained {
+		t.Fatal("drainNode() drained = true, want false")
+	}
+	var retryErr *deployer.RetryError
+	if !errors.As(err, &retryErr) {
+		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+	}
+	if _, ok := tracker.get(7); ok {
+		t.Fatal("tracker still holds the dead procedure, want it dropped")
+	}
+	if submitCalls != 0 {
+		t.Fatalf("submit calls = %d, want 0 while polling the dead procedure", submitCalls)
+	}
+
+	// The next attempt (deadline cleared) must submit a fresh drain instead of
+	// polling the dead procedure.
+	cluster.Status.Datanode.DrainRetryAt = nil
+	cluster.Status.Datanode.DrainFailures = 0
+	_, err = d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if err == nil {
+		t.Fatal("drainNode() second call error = nil, want error")
+	}
+	if submitCalls != 1 {
+		t.Fatalf("submit calls = %d, want 1 (fresh resubmit)", submitCalls)
+	}
+}

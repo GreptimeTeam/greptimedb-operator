@@ -101,6 +101,19 @@ func TestProcedureStatus(t *testing.T) {
 	}
 }
 
+func TestProcedureStatusNotFound(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusBadRequest)
+		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeInvalidArguments, Error: "Procedure not found: " + testProcedureID})
+	}))
+	defer srv.Close()
+
+	_, _, err := ProcedureStatus(context.Background(), srv.URL, testProcedureID)
+	if !errors.Is(err, ErrDatanodeDrainProcedureNotFound) {
+		t.Fatalf("ProcedureStatus() error = %v, want ErrDatanodeDrainProcedureNotFound", err)
+	}
+}
+
 func TestMarkDatanodeSchedulable(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != datanodeMarkSchedulable {
