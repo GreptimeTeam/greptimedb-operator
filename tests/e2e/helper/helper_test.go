@@ -20,16 +20,18 @@ import (
 )
 
 func TestParseS3Keys(t *testing.T) {
-	out := `2026-12-04 12:00:00   12345 s3://greptimedb-bucket/e2e-standalone-s3-123/a/b.parquet
-2026-12-04 12:00:01       67 s3://greptimedb-bucket/e2e-standalone-s3-123/c.parquet
-`
-	got := parseS3Keys(out, "greptimedb-bucket", "e2e-standalone-s3-123")
-	want := []string{"e2e-standalone-s3-123/a/b.parquet", "e2e-standalone-s3-123/c.parquet"}
+	prefix := "e2e-standalone-s3-123"
+	out := prefix + "/a/b.parquet\n" +
+		prefix + "/c.parquet\n" +
+		"An error occurred (NoSuchKey) when calling the ListObjectsV2 operation\n"
+
+	got := parseS3Keys(out, prefix)
+	want := []string{prefix + "/a/b.parquet", prefix + "/c.parquet"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("parseS3Keys() = %v, want %v", got, want)
 	}
 
-	if got := parseS3Keys("", "greptimedb-bucket", "x"); len(got) != 0 {
+	if got := parseS3Keys("", prefix); len(got) != 0 {
 		t.Fatalf("parseS3Keys() for empty output = %v, want empty", got)
 	}
 }

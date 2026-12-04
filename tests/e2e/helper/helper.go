@@ -202,13 +202,13 @@ func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]st
 			Containers: []corev1.Container{{
 				Name:  "aws-cli",
 				Image: awsCliImage,
-				// The image's ENTRYPOINT is "aws"; pass the flags via Args so the
-				// image's default CMD is replaced. Putting the whole command in
-				// Command would leave the default CMD appended.
-				Command: []string{"aws"},
-				Args: []string{
-					"--endpoint-url", s3Endpoint,
-					"s3", "ls", "s3://" + bucket + "/" + prefix + "/", "--recursive",
+				// Run through a shell like the create-rustfs-bucket job. list-objects-v2
+				// returns structured keys and, unlike `s3 ls --recursive`, tolerates an
+				// empty prefix. `|| true` keeps the pod Succeeded so a missing key is
+				// reported by the caller's key assertion rather than a pod phase error.
+				Command: []string{
+					"/bin/sh", "-c",
+					"aws --endpoint-url " + s3Endpoint + " s3api list-objects-v2 --bucket " + bucket + " --prefix " + prefix + "/ --query 'Contents[].Key' --output text 2>&1 || true",
 				},
 				Env: []corev1.EnvVar{
 					{
@@ -268,27 +268,25 @@ func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]st
 		return nil, fmt.Errorf("aws-cli pod exited with phase %s: %s", phase, string(out))
 	}
 
-	return parseS3Keys(string(out), bucket, prefix), nil
+	return parseS3Keys(string(out), prefix), nil
 }
 
-// parseS3Keys parses `aws s3 ls --recursive` output and returns the object keys
-// under the given bucket/prefix with the s3://bucket/ scheme prefix stripped.
-func parseS3Keys(out, bucket, prefix string) []string {
-	schemePrefix := "s3://" + bucket + "/"
+// parseS3Keys parses `aws s3api list-objects-v2 --query 'Contents[].Key'
+// --output text` output and returns the object keys under the given prefix.
+// Error lines (the command appends 2>&1 || true) are skipped.
+func parseS3Keys(out, prefix string) []string {
 	var keys []string
 	for _, line := range strings.Split(out, "\n") {
 		line = strings.TrimSpace(line)
 		if line == "" {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) == 0 {
+		// list-objects-v2 keys start with the requested prefix; anything else is
+		// an error message or the literal "None".
+		if !strings.HasPrefix(line, prefix) {
 			continue
 		}
-		key := strings.TrimPrefix(fields[len(fields)-1], schemePrefix)
-		if key != "" {
-			keys = append(keys, key)
-		}
+		keys = append(keys, line)
 	}
 	return keys
 }
