@@ -202,8 +202,12 @@ func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]st
 			Containers: []corev1.Container{{
 				Name:  "aws-cli",
 				Image: awsCliImage,
-				Command: []string{
-					"aws", "--endpoint-url", s3Endpoint,
+				// The image's ENTRYPOINT is "aws"; pass the flags via Args so the
+				// image's default CMD is replaced. Putting the whole command in
+				// Command would leave the default CMD appended.
+				Command: []string{"aws"},
+				Args: []string{
+					"--endpoint-url", s3Endpoint,
 					"s3", "ls", "s3://" + bucket + "/" + prefix + "/", "--recursive",
 				},
 				Env: []corev1.EnvVar{
