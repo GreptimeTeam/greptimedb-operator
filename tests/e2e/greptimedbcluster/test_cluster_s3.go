@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	greptimev1alpha1 "github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
@@ -88,19 +89,30 @@ func TestS3ObjectStorage(ctx context.Context, h *helper.Helper) {
 	Expect(count).To(Equal(4), "s3_table should have 4 rows after writing")
 	h.KillPortForwardProcess()
 
+	By("Check the datanode data and WAL PVCs exist before deletion")
+	dataPVCs, err := h.GetPVCs(ctx, cluster.Namespace, common.ResourceName(cluster.Name, greptimev1alpha1.DatanodeRoleKind), common.FileStorageTypeDatanode)
+	Expect(err).NotTo(HaveOccurred(), "failed to get datanode PVCs")
+	Expect(len(dataPVCs)).To(Equal(1), "datanode should have 1 data PVC before deletion")
+	walPVCs, err := h.GetPVCs(ctx, cluster.Namespace, common.ResourceName(cluster.Name, greptimev1alpha1.DatanodeRoleKind), common.FileStorageTypeWAL)
+	Expect(err).NotTo(HaveOccurred(), "failed to get WAL PVCs")
+	Expect(len(walPVCs)).To(Equal(1), "datanode should have 1 WAL PVC before deletion")
+
 	By("Delete the cluster; its datanode data and WAL PVCs are removed")
 	Expect(h.Delete(ctx, cluster)).NotTo(HaveOccurred(), "failed to delete cluster")
-	Eventually(func() error {
-		return h.Get(ctx, client.ObjectKey{Name: cluster.Name, Namespace: cluster.Namespace}, new(greptimev1alpha1.GreptimeDBCluster))
-	}, helper.DefaultTimeout, time.Second).Should(HaveOccurred())
+	Eventually(func() bool {
+		err := h.Get(ctx, client.ObjectKey{Name: cluster.Name, Namespace: cluster.Namespace}, new(greptimev1alpha1.GreptimeDBCluster))
+		return apierrors.IsNotFound(err)
+	}, helper.DefaultTimeout, time.Second).Should(BeTrue(), "cluster CR should be deleted")
 
 	Eventually(func() error {
-		pvcs, err := h.GetPVCs(ctx, cluster.Namespace, common.ResourceName(cluster.Name, greptimev1alpha1.DatanodeRoleKind), common.FileStorageTypeDatanode)
-		if err != nil {
-			return err
-		}
-		if len(pvcs) != 0 {
-			return fmt.Errorf("datanode PVCs should be deleted with the cluster, got %d", len(pvcs))
+		for _, fsType := range []common.FileStorageType{common.FileStorageTypeDatanode, common.FileStorageTypeWAL} {
+			pvcs, err := h.GetPVCs(ctx, cluster.Namespace, common.ResourceName(cluster.Name, greptimev1alpha1.DatanodeRoleKind), fsType)
+			if err != nil {
+				return err
+			}
+			if len(pvcs) != 0 {
+				return fmt.Errorf("%s PVCs should be deleted with the cluster, got %d", fsType, len(pvcs))
+			}
 		}
 		return nil
 	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
@@ -118,7 +130,8 @@ func TestS3ObjectStorage(ctx context.Context, h *helper.Helper) {
 
 	By("Delete the cluster")
 	Expect(h.Delete(ctx, cluster)).NotTo(HaveOccurred(), "failed to delete cluster")
-	Eventually(func() error {
-		return h.Get(ctx, client.ObjectKey{Name: cluster.Name, Namespace: cluster.Namespace}, new(greptimev1alpha1.GreptimeDBCluster))
-	}, helper.DefaultTimeout, time.Second).Should(HaveOccurred())
+	Eventually(func() bool {
+		err := h.Get(ctx, client.ObjectKey{Name: cluster.Name, Namespace: cluster.Namespace}, new(greptimev1alpha1.GreptimeDBCluster))
+		return apierrors.IsNotFound(err)
+	}, helper.DefaultTimeout, time.Second).Should(BeTrue(), "cluster CR should be deleted")
 }

@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
 	greptimev1alpha1 "github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
@@ -40,14 +41,19 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 		testCRFile  = "./testdata/resources/standalone/s3/standalone.yaml"
 		testSQLFile = "./testdata/sql/standalone/s3.sql"
 		s3Bucket    = "greptimedb-bucket"
-		s3Root      = "e2e-standalone-s3"
 	)
+
+	// A per-run root isolates this run's SST files from leftovers of earlier
+	// runs, so a new key after flush_table proves this run wrote to S3.
+	s3Root := fmt.Sprintf("e2e-standalone-s3-%d", time.Now().UnixNano())
 
 	By(fmt.Sprintf("greptimestandalone S3 test with CR file %s and SQL file %s", testCRFile, testSQLFile))
 
 	testStandalone := new(greptimev1alpha1.GreptimeDBStandalone)
 	err := h.LoadCR(testCRFile, testStandalone)
 	Expect(err).NotTo(HaveOccurred(), "failed to load greptime crd from file")
+
+	testStandalone.Spec.ObjectStorageProvider.S3.Root = s3Root
 
 	err = h.Create(ctx, testStandalone)
 	Expect(err).NotTo(HaveOccurred(), "failed to create greptimedbstandalone")
@@ -66,6 +72,14 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 
 	err = h.Get(ctx, client.ObjectKey{Name: testStandalone.Name, Namespace: testStandalone.Namespace}, testStandalone)
 	Expect(err).NotTo(HaveOccurred(), "failed to get standalone")
+
+	By("List the S3 objects before the write")
+	before, err := h.ListS3Objects(ctx, s3Bucket, s3Root)
+	Expect(err).NotTo(HaveOccurred(), "failed to list S3 objects before the write")
+	beforeSet := make(map[string]struct{}, len(before))
+	for _, k := range before {
+		beforeSet[k] = struct{}{}
+	}
 
 	By("Write a partitioned table and flush it to S3")
 	frontendAddr, err := h.PortForward(ctx, testStandalone.Namespace, common.ResourceName(testStandalone.Name, greptimev1alpha1.StandaloneRoleKind), int(testStandalone.Spec.PostgreSQLPort))
@@ -86,10 +100,16 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 	Expect(err).NotTo(HaveOccurred(), "failed to query s3_table count")
 	Expect(count).To(Equal(4), "s3_table should have 4 rows after writing")
 
-	By("Verify the flushed SST files are in the S3 bucket")
-	objects, err := h.ListS3Objects(ctx, s3Bucket, s3Root)
-	Expect(err).NotTo(HaveOccurred(), "failed to list S3 objects")
-	Expect(objects).NotTo(BeEmpty(), "the S3 bucket should contain flushed SST files under %s", s3Root)
+	By("Verify that flush_table produced a new SST key in the S3 bucket")
+	after, err := h.ListS3Objects(ctx, s3Bucket, s3Root)
+	Expect(err).NotTo(HaveOccurred(), "failed to list S3 objects after flush")
+	var newKeys []string
+	for _, k := range after {
+		if _, ok := beforeSet[k]; !ok {
+			newKeys = append(newKeys, k)
+		}
+	}
+	Expect(len(newKeys)).To(BeNumerically(">", 0), "flush_table should have produced a new SST key under %s", s3Root)
 
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()
@@ -97,9 +117,10 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 	By("Delete standalone")
 	err = h.Delete(ctx, testStandalone)
 	Expect(err).NotTo(HaveOccurred(), "failed to delete standalone")
-	Eventually(func() error {
-		return h.Get(ctx, client.ObjectKey{Name: testStandalone.Name, Namespace: testStandalone.Namespace}, new(greptimev1alpha1.GreptimeDBStandalone))
-	}, helper.DefaultTimeout, time.Second).Should(HaveOccurred())
+	Eventually(func() bool {
+		err := h.Get(ctx, client.ObjectKey{Name: testStandalone.Name, Namespace: testStandalone.Namespace}, new(greptimev1alpha1.GreptimeDBStandalone))
+		return apierrors.IsNotFound(err)
+	}, helper.DefaultTimeout, time.Second).Should(BeTrue(), "standalone CR should be deleted")
 
 	By("Remove the PVCs of the standalone")
 	for _, fsType := range []common.FileStorageType{common.FileStorageTypeDatanode, common.FileStorageTypeWAL} {

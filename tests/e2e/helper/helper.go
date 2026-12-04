@@ -27,6 +27,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -177,10 +178,12 @@ func (h *Helper) CleanEtcdData(ctx context.Context) error {
 	return nil
 }
 
-// ListS3Objects lists the objects under the given bucket/prefix in the rustfs
-// S3-compatible storage by running a one-shot aws-cli pod. It returns the
-// stdout of `aws s3 ls --recursive`.
-func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) (string, error) {
+// ListS3Objects lists the object keys under the given bucket/prefix in the
+// rustfs S3-compatible storage. It runs a one-shot aws-cli pod whose AWS
+// credentials are referenced from the s3-credentials Secret rather than copied
+// into the pod spec. The returned keys have the s3://bucket/ scheme prefix
+// stripped.
+func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]string, error) {
 	const (
 		s3CredentialsSecret = "s3-credentials"
 		s3Endpoint          = "http://rustfs-svc.rustfs.svc.cluster.local:9000"
@@ -188,33 +191,102 @@ func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) (stri
 		awsCliImage         = "amazon/aws-cli:2.24.0"
 	)
 
-	secret := new(corev1.Secret)
-	if err := h.Get(ctx, client.ObjectKey{Namespace: "default", Name: s3CredentialsSecret}, secret); err != nil {
-		return "", fmt.Errorf("get %s secret: %w", s3CredentialsSecret, err)
-	}
-
-	accessKey := string(secret.Data["access-key-id"])
-	secretKey := string(secret.Data["secret-access-key"])
-
 	// A unique pod name avoids collisions with a stale pod from a previous run.
-	podName := fmt.Sprintf("aws-cli-list-%d", rand.Int())
-	cmd := exec.CommandContext(ctx, "kubectl",
-		"run", podName, "--namespace", "default", "--rm", "-i", "--restart=Never",
-		"--image="+awsCliImage,
-		"--env=AWS_ACCESS_KEY_ID="+accessKey,
-		"--env=AWS_SECRET_ACCESS_KEY="+secretKey,
-		"--env=AWS_DEFAULT_REGION="+s3Region,
-		"--env=AWS_EC2_METADATA_DISABLED=true",
-		"--command", "--",
-		"aws", "--endpoint-url", s3Endpoint,
-		"s3", "ls", "s3://"+bucket+"/"+prefix+"/", "--recursive",
-	)
-
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		return "", fmt.Errorf("aws-cli list failed: %w: %s", err, string(out))
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      fmt.Sprintf("aws-cli-list-%d", rand.Int()),
+			Namespace: "default",
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers: []corev1.Container{{
+				Name:  "aws-cli",
+				Image: awsCliImage,
+				Command: []string{
+					"aws", "--endpoint-url", s3Endpoint,
+					"s3", "ls", "s3://" + bucket + "/" + prefix + "/", "--recursive",
+				},
+				Env: []corev1.EnvVar{
+					{
+						Name: "AWS_ACCESS_KEY_ID",
+						ValueFrom: &corev1.EnvVarSource{
+							SecretKeyRef: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: s3CredentialsSecret},
+								Key:                  "access-key-id",
+							},
+						},
+					},
+					{
+						Name: "AWS_SECRET_ACCESS_KEY",
+						ValueFrom: &corev1.EnvVarSource{
+							SecretKeyRef: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: s3CredentialsSecret},
+								Key:                  "secret-access-key",
+							},
+						},
+					},
+					{Name: "AWS_DEFAULT_REGION", Value: s3Region},
+					{Name: "AWS_EC2_METADATA_DISABLED", Value: "true"},
+				},
+			}},
+		},
 	}
-	return string(out), nil
+
+	if err := h.Create(ctx, pod); err != nil {
+		return nil, fmt.Errorf("create aws-cli pod: %w", err)
+	}
+	defer func() {
+		_ = h.Delete(ctx, pod)
+	}()
+
+	key := client.ObjectKey{Namespace: pod.Namespace, Name: pod.Name}
+	deadline := time.Now().Add(DefaultTimeout)
+	var phase corev1.PodPhase
+	for {
+		if err := h.Get(ctx, key, pod); err != nil {
+			return nil, fmt.Errorf("get aws-cli pod: %w", err)
+		}
+		phase = pod.Status.Phase
+		if phase == corev1.PodSucceeded || phase == corev1.PodFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out waiting for aws-cli pod %s to finish", pod.Name)
+		}
+		time.Sleep(time.Second)
+	}
+
+	out, err := exec.CommandContext(ctx, "kubectl", "logs", "-n", pod.Namespace, pod.Name).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("aws-cli logs: %w: %s", err, string(out))
+	}
+	if phase != corev1.PodSucceeded {
+		return nil, fmt.Errorf("aws-cli pod exited with phase %s: %s", phase, string(out))
+	}
+
+	return parseS3Keys(string(out), bucket, prefix), nil
+}
+
+// parseS3Keys parses `aws s3 ls --recursive` output and returns the object keys
+// under the given bucket/prefix with the s3://bucket/ scheme prefix stripped.
+func parseS3Keys(out, bucket, prefix string) []string {
+	schemePrefix := "s3://" + bucket + "/"
+	var keys []string
+	for _, line := range strings.Split(out, "\n") {
+		line = strings.TrimSpace(line)
+		if line == "" {
+			continue
+		}
+		fields := strings.Fields(line)
+		if len(fields) == 0 {
+			continue
+		}
+		key := strings.TrimPrefix(fields[len(fields)-1], schemePrefix)
+		if key != "" {
+			keys = append(keys, key)
+		}
+	}
+	return keys
 }
 
 // LoadCR loads the CR from the input yaml file and unmarshals it into the given object.
