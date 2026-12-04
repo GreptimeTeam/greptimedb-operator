@@ -196,10 +196,12 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 			// changes) so the Rotate rolling upgrade can advance its partition and
 			// drain one datanode at a time.
 			rollingUpgradeNotReady := false
-			if newSts, ok := newObject.(*appsv1.StatefulSet); ok {
+			var oldSts, newSts *appsv1.StatefulSet
+			if sts, ok := newObject.(*appsv1.StatefulSet); ok {
+				newSts = sts
 				// oldObject is an *unstructured.Unstructured (see SourceObject), so
 				// re-fetch the existing StatefulSet as a typed object.
-				oldSts := new(appsv1.StatefulSet)
+				oldSts = new(appsv1.StatefulSet)
 				if err := d.Get(ctx, client.ObjectKeyFromObject(newSts), oldSts); err != nil {
 					return err
 				}
@@ -228,6 +230,14 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 
 			// If the spec or labels is not equal, update the object.
 			if !specEqual || !labelsEqual {
+				// If the operator's intended pod template is unchanged, preserve the
+				// live template so this patch (e.g. a metadata-only label update) does
+				// not revert out-of-band template drift and trigger a rollout without
+				// a drain.
+				if newSts != nil && oldSts != nil && !templateIntentChanged(*newSts, *oldSts) {
+					newSts.Spec.Template = oldSts.Spec.Template
+				}
+
 				if sts, ok := newObject.(*appsv1.StatefulSet); ok && d.shouldUseMaintenanceMode(cluster) {
 					if err := d.turnOnMaintenanceMode(ctx, sts, cluster); err != nil {
 						return err
@@ -1419,33 +1429,36 @@ func (d *DatanodeDeployer) deleteStorage(ctx context.Context, namespace, resourc
 }
 
 // isOldPodRestart reports whether the existing pods must be restarted because
-// the pod template is going to change. It checks two things:
-//
-//  1. An operator-intended change: the generated templates recorded in the
-//     last-applied spec annotation differ. A full DeepEqual over these
-//     operator-generated templates catches every field without false positives
-//     from API-server defaulting.
-//  2. Out-of-band drift of the live template: someone changed the live
-//     StatefulSet template (e.g. an image) without going through the operator.
-//     The patch below restores the generated template, which triggers a
-//     rollout. The selective comparison against the live template catches that
-//     for the fields the builder sets explicitly.
+// the operator changed the pod template. It compares the templates recorded in
+// the operator's last-applied spec annotation — the templates exactly as the
+// operator generated them — with a full DeepEqual, which catches every
+// pod-restarting change without false positives from API-server defaulting.
+// Out-of-band drift of the live template is preserved by Apply and does not
+// count as a restart.
 func (d *DatanodeDeployer) isOldPodRestart(new, old appsv1.StatefulSet) bool {
 	if oldTemplate, ok := lastAppliedTemplate(old); ok {
 		if newTemplate, ok := lastAppliedTemplate(new); ok {
-			if !reflect.DeepEqual(newTemplate, oldTemplate) {
-				return true
-			}
+			return !reflect.DeepEqual(newTemplate, oldTemplate)
 		}
 	}
 	return isOldPodRestartSelective(new, old)
 }
 
-// isOldPodRestartSelective compares the generated pod template against the live
-// one for the fields the builder sets explicitly. It detects out-of-band drift
-// (and also works for objects created before the last-applied annotation
-// existed), while API-server defaults such as terminationMessagePath or
-// imagePullPolicy never make the two templates look different.
+// templateIntentChanged reports whether the operator's intended pod template
+// changed between the old and new StatefulSets.
+func templateIntentChanged(new, old appsv1.StatefulSet) bool {
+	oldTemplate, oldOK := lastAppliedTemplate(old)
+	newTemplate, newOK := lastAppliedTemplate(new)
+	if oldOK && newOK {
+		return !reflect.DeepEqual(newTemplate, oldTemplate)
+	}
+	return false
+}
+
+// isOldPodRestartSelective is the fallback for objects created before the
+// last-applied spec annotation existed. It compares only the fields the builder
+// sets explicitly so API-server defaults do not trigger a spurious restart, at
+// the cost of missing a few pod-restarting changes.
 func isOldPodRestartSelective(new, old appsv1.StatefulSet) bool {
 	var (
 		newPodTemplate = new.Spec.Template

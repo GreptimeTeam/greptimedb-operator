@@ -1180,7 +1180,7 @@ func TestDrainNodeSkipsAlreadyDrainedNode(t *testing.T) {
 	}
 }
 
-func TestIsOldPodRestartDetectsOutOfBandDrift(t *testing.T) {
+func TestIsOldPodRestartIgnoresOutOfBandDrift(t *testing.T) {
 	makeSts := func(template, appliedTemplate corev1.PodTemplateSpec) *appsv1.StatefulSet {
 		spec := appsv1.StatefulSetSpec{Template: appliedTemplate}
 		data, err := json.Marshal(spec)
@@ -1207,12 +1207,12 @@ func TestIsOldPodRestartDetectsOutOfBandDrift(t *testing.T) {
 	d := &DatanodeDeployer{}
 
 	// The last-applied annotations match (both v1), but the live template image
-	// drifted to v2 out-of-band. The patch restores v1, which triggers a
-	// rollout, so a restart must be reported.
+	// drifted to v2 out-of-band. Apply preserves the live template, so this is
+	// not a restart.
 	new := makeSts(base("db:v1"), base("db:v1"))
 	old := makeSts(base("db:v2"), base("db:v1"))
-	if !d.isOldPodRestart(*new, *old) {
-		t.Fatal("isOldPodRestart() = false for out-of-band image drift, want true")
+	if d.isOldPodRestart(*new, *old) {
+		t.Fatal("isOldPodRestart() = true for out-of-band drift, want false (drift is preserved)")
 	}
 
 	// No drift and no operator change: no restart.
@@ -1220,6 +1220,94 @@ func TestIsOldPodRestartDetectsOutOfBandDrift(t *testing.T) {
 	old = makeSts(base("db:v1"), base("db:v1"))
 	if d.isOldPodRestart(*new, *old) {
 		t.Fatal("isOldPodRestart() = true for matching templates, want false")
+	}
+}
+
+func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true},
+			},
+		},
+	}
+
+	// The operator's intended template (recorded in the last-applied annotation)
+	// has no readiness probe. The live template drifted: someone added a probe.
+	appliedTemplate := corev1.PodTemplateSpec{
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+			Containers:     []corev1.Container{{Name: "main", Image: "db:v1"}},
+		},
+	}
+	liveTemplate := *appliedTemplate.DeepCopy()
+	liveTemplate.Spec.Containers[0].ReadinessProbe = &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			Exec: &corev1.ExecAction{Command: []string{"cat", "/tmp/healthy"}},
+		},
+	}
+
+	appliedSpec, err := json.Marshal(appsv1.StatefulSetSpec{Template: appliedTemplate})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Labels:      map[string]string{"drifted": "true"},
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(appliedSpec)},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptr.To(int32(1)),
+			Template: liveTemplate,
+		},
+	}
+
+	newSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(appliedSpec)},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptr.To(int32(1)),
+			Template: appliedTemplate,
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, oldSts).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// Apply patches (the label differs), but it must preserve the drifted live
+	// template so the probe is not reverted, which would roll the pod without a
+	// drain.
+	err = d.Apply(context.Background(), cluster, []client.Object{newSts})
+	if !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
+	}
+
+	got := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(newSts), got); err != nil {
+		t.Fatalf("get statefulset: %v", err)
+	}
+	if got.Spec.Template.Spec.Containers[0].ReadinessProbe == nil {
+		t.Fatal("live readinessProbe drift was reverted, want it preserved")
+	}
+	if _, ok := got.Labels["drifted"]; ok {
+		t.Fatal("drifted label should have been removed by the patch")
 	}
 }
 
