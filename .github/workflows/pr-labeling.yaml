@@ -31,9 +31,9 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout sources
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
-      - uses: actions/labeler@v5
+      - uses: actions/labeler@v7
         with:
           configuration-path: ".github/labeler.yaml"
           repo-token: "${{ secrets.GITHUB_TOKEN }}"
@@ -42,6 +42,6 @@ jobs:
   size-label:
     runs-on: ubuntu-24.04
     steps:
-      - uses: pascalgn/size-label-action@v0.5.5
+      - uses: pascalgn/size-label-action@v0.5.7
         env:
           GITHUB_TOKEN: "${{ secrets.GITHUB_TOKEN }}"
