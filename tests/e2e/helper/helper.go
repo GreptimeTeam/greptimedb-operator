@@ -16,6 +16,7 @@ package helper
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net"
@@ -202,13 +203,14 @@ func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]st
 			Containers: []corev1.Container{{
 				Name:  "aws-cli",
 				Image: awsCliImage,
-				// Run through a shell like the create-rustfs-bucket job. list-objects-v2
-				// returns structured keys and, unlike `s3 ls --recursive`, tolerates an
-				// empty prefix. `|| true` keeps the pod Succeeded so a missing key is
-				// reported by the caller's key assertion rather than a pod phase error.
+				// Run through a shell like the create-rustfs-bucket job. Use JSON output
+				// so each key is decoded as a distinct element; a successful response
+				// with no Contents yields the literal "null", which is the empty-baseline
+				// case. The pod's exit status is preserved so a failed listing is
+				// reported with its logs instead of being silently turned into success.
 				Command: []string{
 					"/bin/sh", "-c",
-					"aws --endpoint-url " + s3Endpoint + " s3api list-objects-v2 --bucket " + bucket + " --prefix " + prefix + "/ --query 'Contents[].Key' --output text 2>&1 || true",
+					"aws --endpoint-url " + s3Endpoint + " s3api list-objects-v2 --bucket " + bucket + " --prefix " + prefix + "/ --query 'Contents[].Key' --output json",
 				},
 				Env: []corev1.EnvVar{
 					{
@@ -268,27 +270,48 @@ func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]st
 		return nil, fmt.Errorf("aws-cli pod exited with phase %s: %s", phase, string(out))
 	}
 
-	return parseS3Keys(string(out), prefix), nil
+	keys, err := parseS3Keys(string(out))
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
 }
 
-// parseS3Keys parses `aws s3api list-objects-v2 --query 'Contents[].Key'
-// --output text` output and returns the object keys under the given prefix.
-// Error lines (the command appends 2>&1 || true) are skipped.
-func parseS3Keys(out, prefix string) []string {
-	var keys []string
-	for _, line := range strings.Split(out, "\n") {
-		line = strings.TrimSpace(line)
-		if line == "" {
-			continue
-		}
-		// list-objects-v2 keys start with the requested prefix; anything else is
-		// an error message or the literal "None".
-		if !strings.HasPrefix(line, prefix) {
-			continue
-		}
-		keys = append(keys, line)
+// parseS3Keys decodes the JSON array produced by
+// `aws s3api list-objects-v2 --query 'Contents[].Key' --output json`. An empty
+// prefix produces the literal "null", which is decoded as no keys.
+func parseS3Keys(out string) ([]string, error) {
+	out = strings.TrimSpace(out)
+	if out == "" || out == "null" {
+		return nil, nil
 	}
-	return keys
+	var keys []string
+	if err := json.Unmarshal([]byte(out), &keys); err != nil {
+		return nil, fmt.Errorf("decode list-objects-v2 keys: %w", err)
+	}
+	return keys, nil
+}
+
+// FilterSSTKeys returns the keys in after that are not in before and that are
+// SST data files (.parquet). Manifest or metadata objects written during table
+// creation are excluded, so a non-empty result means the flush uploaded actual
+// SST data rather than just a manifest.
+func FilterSSTKeys(before, after []string) []string {
+	beforeSet := make(map[string]struct{}, len(before))
+	for _, k := range before {
+		beforeSet[k] = struct{}{}
+	}
+
+	var newKeys []string
+	for _, k := range after {
+		if _, ok := beforeSet[k]; ok {
+			continue
+		}
+		if strings.HasSuffix(k, ".parquet") {
+			newKeys = append(newKeys, k)
+		}
+	}
+	return newKeys
 }
 
 // LoadCR loads the CR from the input yaml file and unmarshals it into the given object.

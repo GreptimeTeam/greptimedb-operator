@@ -76,10 +76,6 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 	By("List the S3 objects before the write")
 	before, err := h.ListS3Objects(ctx, s3Bucket, s3Root)
 	Expect(err).NotTo(HaveOccurred(), "failed to list S3 objects before the write")
-	beforeSet := make(map[string]struct{}, len(before))
-	for _, k := range before {
-		beforeSet[k] = struct{}{}
-	}
 
 	By("Write a partitioned table and flush it to S3")
 	frontendAddr, err := h.PortForward(ctx, testStandalone.Namespace, common.ResourceName(testStandalone.Name, greptimev1alpha1.StandaloneRoleKind), int(testStandalone.Spec.PostgreSQLPort))
@@ -103,13 +99,8 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 	By("Verify that flush_table produced a new SST key in the S3 bucket")
 	after, err := h.ListS3Objects(ctx, s3Bucket, s3Root)
 	Expect(err).NotTo(HaveOccurred(), "failed to list S3 objects after flush")
-	var newKeys []string
-	for _, k := range after {
-		if _, ok := beforeSet[k]; !ok {
-			newKeys = append(newKeys, k)
-		}
-	}
-	Expect(len(newKeys)).To(BeNumerically(">", 0), "flush_table should have produced a new SST key under %s", s3Root)
+	newSSTKeys := helper.FilterSSTKeys(before, after)
+	Expect(len(newSSTKeys)).To(BeNumerically(">", 0), "flush_table should have produced a new SST (.parquet) key under %s", s3Root)
 
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()
