@@ -16,6 +16,7 @@ package deployers
 
 import (
 	"context"
+	"encoding/json"
 	stderrors "errors"
 	"fmt"
 	"path"
@@ -30,6 +31,7 @@ import (
 	"k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/client-go/util/retry"
 	"k8s.io/klog/v2"
 	"k8s.io/utils/ptr"
 	ctrl "sigs.k8s.io/controller-runtime"
@@ -195,10 +197,12 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 			// changes) so the Rotate rolling upgrade can advance its partition and
 			// drain one datanode at a time.
 			rollingUpgradeNotReady := false
-			if newSts, ok := newObject.(*appsv1.StatefulSet); ok {
+			var oldSts, newSts *appsv1.StatefulSet
+			if sts, ok := newObject.(*appsv1.StatefulSet); ok {
+				newSts = sts
 				// oldObject is an *unstructured.Unstructured (see SourceObject), so
 				// re-fetch the existing StatefulSet as a typed object.
-				oldSts := new(appsv1.StatefulSet)
+				oldSts = new(appsv1.StatefulSet)
 				if err := d.Get(ctx, client.ObjectKeyFromObject(newSts), oldSts); err != nil {
 					return err
 				}
@@ -227,6 +231,14 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 
 			// If the spec or labels is not equal, update the object.
 			if !specEqual || !labelsEqual {
+				// If the operator's intended pod template is unchanged, preserve the
+				// live template so this patch (e.g. a metadata-only label update) does
+				// not revert out-of-band template drift and trigger a rollout without
+				// a drain.
+				if newSts != nil && oldSts != nil && !templateIntentChanged(*newSts, *oldSts) {
+					newSts.Spec.Template = oldSts.Spec.Template
+				}
+
 				if sts, ok := newObject.(*appsv1.StatefulSet); ok && d.shouldUseMaintenanceMode(cluster) {
 					if err := d.turnOnMaintenanceMode(ctx, sts, cluster); err != nil {
 						return err
@@ -375,13 +387,33 @@ func (d *DatanodeDeployer) retryDrain(ctx context.Context, cluster *v1alpha1.Gre
 	// Persist the counter and deadline even though the caller also persists the
 	// drain tracker, so failure paths that return without a tracker update
 	// (e.g. mark-schedulable) still record the backoff before the operator can
-	// restart. This write re-enqueues the cluster, but drainRetryAllowed gates
-	// the next metasrv call until DrainRetryAt.
-	if perr := UpdateStatus(ctx, cluster, d.Client); perr != nil {
+	// restart. This write re-enqueues the cluster, but drainRetryDelay gates the
+	// next metasrv call until DrainRetryAt.
+	if perr := d.persistDrainRetryState(ctx, cluster); perr != nil {
 		klog.Errorf("Failed to persist drain retry state: %s", perr)
 	}
 
 	return &deployer.RetryError{After: after, Cause: err}
+}
+
+// persistDrainRetryState persists only the drain retry fields, preserving the
+// current draining list. Persisting the whole status here would race with
+// persistDrainStatus (which drops the failed procedure) and could resurrect a
+// dead procedure in status.datanode.draining.
+func (d *DatanodeDeployer) persistDrainRetryState(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
+	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
+		latest := new(v1alpha1.GreptimeDBCluster)
+		if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
+			return err
+		}
+		latest.Status.Datanode.DrainFailures = cluster.Status.Datanode.DrainFailures
+		if cluster.Status.Datanode.DrainRetryAt != nil {
+			latest.Status.Datanode.DrainRetryAt = cluster.Status.Datanode.DrainRetryAt.DeepCopy()
+		} else {
+			latest.Status.Datanode.DrainRetryAt = nil
+		}
+		return d.Status().Update(ctx, latest)
+	})
 }
 
 // drainRetryDelay returns the remaining time until the next drain retry is
@@ -410,7 +442,31 @@ func (d *DatanodeDeployer) markDatanodeSchedulable(ctx context.Context, cluster 
 		}
 		return d.retryDrain(ctx, cluster, err)
 	}
+
+	// The node is schedulable again and can own leaders, so a completed-drain
+	// marker recorded for it (e.g. by a previous rolling upgrade) is stale.
+	// Clear it so a later drain operation re-drains the node instead of trusting
+	// the stale marker. The caller persists the status.
+	d.clearDrainMarker(cluster, nodeID)
 	return nil
+}
+
+// clearDrainMarker removes the completed-drain entry for nodeID from the
+// in-memory tracker and the in-memory draining status. The caller persists the
+// status (persistRollingUpgrade or clearDrainState), so a failed status write
+// retries the whole operation instead of leaving the marker half-cleared.
+func (d *DatanodeDeployer) clearDrainMarker(cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) {
+	tracker := d.getDrainTracker(cluster)
+	tracker.delete(nodeID)
+
+	draining := cluster.Status.Datanode.Draining
+	kept := make([]v1alpha1.DatanodeDrainStatus, 0, len(draining))
+	for _, s := range draining {
+		if s.NodeID != nodeID {
+			kept = append(kept, s)
+		}
+	}
+	cluster.Status.Datanode.Draining = kept
 }
 
 func (d *DatanodeDeployer) isDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) bool {
@@ -462,6 +518,14 @@ func (d *DatanodeDeployer) ensureDatanodeScaleSafety(ctx context.Context, cluste
 		}
 	case newReplicas > oldReplicas:
 		return d.markScaleUpPodsSchedulable(ctx, cluster, newSts, oldReplicas, newReplicas)
+	default:
+		// Replica counts match. A scale-down that completed on a previous
+		// reconcile has now taken effect, so the completed-drain markers it left
+		// in status are stale. Clear them, but only when no rolling upgrade is in
+		// progress so an in-flight rolling-upgrade drain entry is not dropped.
+		if cluster.Status.Datanode.RollingUpgrade == nil {
+			return d.clearDrainState(ctx, cluster)
+		}
 	}
 
 	return nil
@@ -531,6 +595,12 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.Grep
 	}
 
 	proc, ok := tracker.get(nodeID)
+	if ok && proc.status == common.ProcedureStateDone {
+		// The node was drained in a previous reconcile. The completed drain is
+		// kept in the tracker so a multi-node scale-down does not resubmit a
+		// no-op drain for this node while another node is still draining.
+		return true, nil
+	}
 	if !ok || proc.procedureID == "" {
 		id, err := common.SubmitDatanodeDrain(ctx, metaURL, nodeID, targetNodeID)
 		if err != nil {
@@ -551,13 +621,26 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.Grep
 
 	status, procError, err := common.ProcedureStatus(ctx, metaURL, proc.procedureID)
 	if err != nil {
+		if stderrors.Is(err, common.ErrDatanodeDrainProcedureNotFound) {
+			// metasrv garbage-collected the procedure after it finished or failed.
+			// Drop the dead procedure so the next reconcile resubmits a fresh
+			// drain, and apply the failed-class backoff.
+			tracker.delete(nodeID)
+			return false, d.retryDrain(ctx, cluster, fmt.Errorf("%w: procedure %s no longer exists", common.ErrDatanodeDrainFailed, proc.procedureID))
+		}
 		return false, d.retryDrain(ctx, cluster, err)
 	}
 	proc.status = status
 
 	switch status {
 	case common.ProcedureStateDone:
-		tracker.delete(nodeID)
+		// Keep the completed drain in the tracker with a terminal status instead
+		// of deleting it. A multi-node scale-down re-runs drainNode for every
+		// remaining ordinal on each reconcile; without the Done marker it would
+		// resubmit a no-op drain for the already-drained node while the others
+		// are still draining. The marker is dropped when the tracker is reset
+		// for the next operation or cleared on scale-up.
+		tracker.put(nodeID, drainProc{procedureID: proc.procedureID, status: common.ProcedureStateDone})
 		// The node drained, so reset the retry backoff. The caller persists the
 		// reset together with the tracker update.
 		cluster.Status.Datanode.DrainFailures = 0
@@ -654,8 +737,10 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 
 	if ru.Ordinal < 0 {
 		// All formal datanodes have been drained and restarted. Clear the retry
-		// state so the next unrelated operation starts with a fresh backoff.
+		// state and the completed-drain markers so the next unrelated operation
+		// starts with a fresh backoff and an empty draining list.
 		cluster.Status.Datanode.RollingUpgrade = nil
+		cluster.Status.Datanode.Draining = nil
 		cluster.Status.Datanode.DrainFailures = 0
 		cluster.Status.Datanode.DrainRetryAt = nil
 		return d.persistRollingUpgrade(ctx, cluster, nil)
@@ -932,6 +1017,7 @@ func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v
 			return err
 		}
 		cluster.Status.Datanode.RollingUpgrade = nil
+		cluster.Status.Datanode.Draining = nil
 		cluster.Status.Datanode.DrainFailures = 0
 		cluster.Status.Datanode.DrainRetryAt = nil
 		return d.persistRollingUpgrade(ctx, cluster, nil)
@@ -1078,9 +1164,19 @@ func (d *DatanodeDeployer) clearDrainState(ctx context.Context, cluster *v1alpha
 	tracker := d.getDrainTracker(cluster)
 	tracker.reset(nil, nil)
 
-	if len(cluster.Status.Datanode.Draining) == 0 && cluster.Status.Datanode.DrainFailures == 0 && cluster.Status.Datanode.DrainRetryAt == nil {
+	// Check the persisted status rather than the in-memory one: clearDrainMarker
+	// may have already removed the last Done marker in memory without persisting
+	// it, so the in-memory list can be empty while the status still carries a
+	// stale marker. Clearing must not be skipped in that case, otherwise a later
+	// scale-down trusts the stale marker and skips the drain.
+	latest := new(v1alpha1.GreptimeDBCluster)
+	if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
+		return err
+	}
+	if len(latest.Status.Datanode.Draining) == 0 && latest.Status.Datanode.DrainFailures == 0 && latest.Status.Datanode.DrainRetryAt == nil {
 		return nil
 	}
+
 	cluster.Status.Datanode.Draining = nil
 	cluster.Status.Datanode.DrainFailures = 0
 	cluster.Status.Datanode.DrainRetryAt = nil
@@ -1370,9 +1466,38 @@ func (d *DatanodeDeployer) deleteStorage(ctx context.Context, namespace, resourc
 	return nil
 }
 
-// isOldPodRestart checks if the existed pod needs to be restarted. For convenience, we only compare the necessary fields.
-// TODO(zyy17): Do we have a easy way to implement this?
+// isOldPodRestart reports whether the existing pods must be restarted because
+// the operator changed the pod template. It compares the templates recorded in
+// the operator's last-applied spec annotation — the templates exactly as the
+// operator generated them — with a full DeepEqual, which catches every
+// pod-restarting change without false positives from API-server defaulting.
+// Out-of-band drift of the live template is preserved by Apply and does not
+// count as a restart.
 func (d *DatanodeDeployer) isOldPodRestart(new, old appsv1.StatefulSet) bool {
+	if oldTemplate, ok := lastAppliedTemplate(old); ok {
+		if newTemplate, ok := lastAppliedTemplate(new); ok {
+			return !reflect.DeepEqual(newTemplate, oldTemplate)
+		}
+	}
+	return isOldPodRestartSelective(new, old)
+}
+
+// templateIntentChanged reports whether the operator's intended pod template
+// changed between the old and new StatefulSets.
+func templateIntentChanged(new, old appsv1.StatefulSet) bool {
+	oldTemplate, oldOK := lastAppliedTemplate(old)
+	newTemplate, newOK := lastAppliedTemplate(new)
+	if oldOK && newOK {
+		return !reflect.DeepEqual(newTemplate, oldTemplate)
+	}
+	return false
+}
+
+// isOldPodRestartSelective is the fallback for objects created before the
+// last-applied spec annotation existed. It compares only the fields the builder
+// sets explicitly so API-server defaults do not trigger a spurious restart, at
+// the cost of missing a few pod-restarting changes.
+func isOldPodRestartSelective(new, old appsv1.StatefulSet) bool {
 	var (
 		newPodTemplate = new.Spec.Template
 		oldPodTemplate = old.Spec.Template
@@ -1410,6 +1535,22 @@ func (d *DatanodeDeployer) isOldPodRestart(new, old appsv1.StatefulSet) bool {
 	}
 
 	return false
+}
+
+// lastAppliedTemplate returns the pod template recorded in the operator's
+// last-applied spec annotation, and whether the annotation was present and
+// parseable.
+func lastAppliedTemplate(sts appsv1.StatefulSet) (corev1.PodTemplateSpec, bool) {
+	specStr := sts.Annotations[deployer.LastAppliedResourceSpec]
+	if specStr == "" {
+		return corev1.PodTemplateSpec{}, false
+	}
+
+	var spec appsv1.StatefulSetSpec
+	if err := json.Unmarshal([]byte(specStr), &spec); err != nil {
+		return corev1.PodTemplateSpec{}, false
+	}
+	return spec.Template, true
 }
 
 func (d *DatanodeDeployer) shouldUseMaintenanceMode(cluster *v1alpha1.GreptimeDBCluster) bool {
