@@ -1164,9 +1164,19 @@ func (d *DatanodeDeployer) clearDrainState(ctx context.Context, cluster *v1alpha
 	tracker := d.getDrainTracker(cluster)
 	tracker.reset(nil, nil)
 
-	if len(cluster.Status.Datanode.Draining) == 0 && cluster.Status.Datanode.DrainFailures == 0 && cluster.Status.Datanode.DrainRetryAt == nil {
+	// Check the persisted status rather than the in-memory one: clearDrainMarker
+	// may have already removed the last Done marker in memory without persisting
+	// it, so the in-memory list can be empty while the status still carries a
+	// stale marker. Clearing must not be skipped in that case, otherwise a later
+	// scale-down trusts the stale marker and skips the drain.
+	latest := new(v1alpha1.GreptimeDBCluster)
+	if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
+		return err
+	}
+	if len(latest.Status.Datanode.Draining) == 0 && latest.Status.Datanode.DrainFailures == 0 && latest.Status.Datanode.DrainRetryAt == nil {
 		return nil
 	}
+
 	cluster.Status.Datanode.Draining = nil
 	cluster.Status.Datanode.DrainFailures = 0
 	cluster.Status.Datanode.DrainRetryAt = nil

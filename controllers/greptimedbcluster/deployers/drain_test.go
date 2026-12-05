@@ -1409,6 +1409,64 @@ func (statusNoopWriter) Apply(_ context.Context, _ runtime.ApplyConfiguration, _
 	return nil
 }
 
+func TestClearDrainStateUsesPersistedStatus(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	newClient := func(stored *v1alpha1.GreptimeDBCluster) (client.Client, *DatanodeDeployer) {
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(stored).
+			Build()
+		d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+		return fakeClient, d
+	}
+
+	t.Run("persisted marker is cleared even when in-memory list is empty", func(t *testing.T) {
+		stored := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+		stored.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+			{NodeID: 2, ProcedureID: "p1", Status: common.ProcedureStateDone},
+		}
+		stored.Status.Datanode.DrainFailures = 3
+
+		_, d := newClient(stored)
+
+		// Simulate the scale-up path: clearDrainMarker already removed node 2's
+		// marker in memory, but the persisted status still carries it.
+		cluster := stored.DeepCopy()
+		cluster.Status.Datanode.Draining = nil
+
+		if err := d.clearDrainState(context.Background(), cluster); err != nil {
+			t.Fatalf("clearDrainState() error = %v", err)
+		}
+		if len(cluster.Status.Datanode.Draining) != 0 {
+			t.Fatalf("Draining = %#v, want empty", cluster.Status.Datanode.Draining)
+		}
+		if cluster.Status.Datanode.DrainFailures != 0 {
+			t.Fatalf("DrainFailures = %d, want 0", cluster.Status.Datanode.DrainFailures)
+		}
+	})
+
+	t.Run("clean persisted status is a no-op", func(t *testing.T) {
+		stored := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+
+		_, d := newClient(stored)
+
+		cluster := stored.DeepCopy()
+		cluster.Status.Datanode.DrainFailures = 7
+
+		if err := d.clearDrainState(context.Background(), cluster); err != nil {
+			t.Fatalf("clearDrainState() error = %v", err)
+		}
+		// The persisted status is already clean, so the in-memory value is left
+		// alone (early return).
+		if cluster.Status.Datanode.DrainFailures != 7 {
+			t.Fatalf("DrainFailures = %d, want 7 (no-op when persisted status is clean)", cluster.Status.Datanode.DrainFailures)
+		}
+	})
+}
+
 func TestDrainNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	var submitCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
