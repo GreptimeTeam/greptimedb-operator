@@ -16,6 +16,7 @@ package helper
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"math/rand"
 	"net"
@@ -27,6 +28,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	corev1 "k8s.io/api/core/v1"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/util/yaml"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -175,6 +177,141 @@ func (h *Helper) CleanEtcdData(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// ListS3Objects lists the object keys under the given bucket/prefix in the
+// rustfs S3-compatible storage. It runs a one-shot aws-cli pod whose AWS
+// credentials are referenced from the s3-credentials Secret rather than copied
+// into the pod spec. The returned keys have the s3://bucket/ scheme prefix
+// stripped.
+func (h *Helper) ListS3Objects(ctx context.Context, bucket, prefix string) ([]string, error) {
+	const (
+		s3CredentialsSecret = "s3-credentials"
+		s3Endpoint          = "http://rustfs-svc.rustfs.svc.cluster.local:9000"
+		s3Region            = "ap-southeast-1"
+		awsCliImage         = "amazon/aws-cli:2.24.0"
+	)
+
+	// A unique pod name avoids collisions with a stale pod from a previous run.
+	pod := &corev1.Pod{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      fmt.Sprintf("aws-cli-list-%d", rand.Int()),
+			Namespace: "default",
+		},
+		Spec: corev1.PodSpec{
+			RestartPolicy: corev1.RestartPolicyNever,
+			Containers: []corev1.Container{{
+				Name:  "aws-cli",
+				Image: awsCliImage,
+				// Run through a shell like the create-rustfs-bucket job. Use JSON output
+				// so each key is decoded as a distinct element; a successful response
+				// with no Contents yields the literal "null", which is the empty-baseline
+				// case. The pod's exit status is preserved so a failed listing is
+				// reported with its logs instead of being silently turned into success.
+				Command: []string{
+					"/bin/sh", "-c",
+					"aws --endpoint-url " + s3Endpoint + " s3api list-objects-v2 --bucket " + bucket + " --prefix " + prefix + "/ --query 'Contents[].Key' --output json",
+				},
+				Env: []corev1.EnvVar{
+					{
+						Name: "AWS_ACCESS_KEY_ID",
+						ValueFrom: &corev1.EnvVarSource{
+							SecretKeyRef: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: s3CredentialsSecret},
+								Key:                  "access-key-id",
+							},
+						},
+					},
+					{
+						Name: "AWS_SECRET_ACCESS_KEY",
+						ValueFrom: &corev1.EnvVarSource{
+							SecretKeyRef: &corev1.SecretKeySelector{
+								LocalObjectReference: corev1.LocalObjectReference{Name: s3CredentialsSecret},
+								Key:                  "secret-access-key",
+							},
+						},
+					},
+					{Name: "AWS_DEFAULT_REGION", Value: s3Region},
+					{Name: "AWS_EC2_METADATA_DISABLED", Value: "true"},
+				},
+			}},
+		},
+	}
+
+	if err := h.Create(ctx, pod); err != nil {
+		return nil, fmt.Errorf("create aws-cli pod: %w", err)
+	}
+	defer func() {
+		_ = h.Delete(ctx, pod)
+	}()
+
+	key := client.ObjectKey{Namespace: pod.Namespace, Name: pod.Name}
+	deadline := time.Now().Add(DefaultTimeout)
+	var phase corev1.PodPhase
+	for {
+		if err := h.Get(ctx, key, pod); err != nil {
+			return nil, fmt.Errorf("get aws-cli pod: %w", err)
+		}
+		phase = pod.Status.Phase
+		if phase == corev1.PodSucceeded || phase == corev1.PodFailed {
+			break
+		}
+		if time.Now().After(deadline) {
+			return nil, fmt.Errorf("timed out waiting for aws-cli pod %s to finish", pod.Name)
+		}
+		time.Sleep(time.Second)
+	}
+
+	out, err := exec.CommandContext(ctx, "kubectl", "logs", "-n", pod.Namespace, pod.Name).CombinedOutput()
+	if err != nil {
+		return nil, fmt.Errorf("aws-cli logs: %w: %s", err, string(out))
+	}
+	if phase != corev1.PodSucceeded {
+		return nil, fmt.Errorf("aws-cli pod exited with phase %s: %s", phase, string(out))
+	}
+
+	keys, err := parseS3Keys(string(out))
+	if err != nil {
+		return nil, err
+	}
+	return keys, nil
+}
+
+// parseS3Keys decodes the JSON array produced by
+// `aws s3api list-objects-v2 --query 'Contents[].Key' --output json`. An empty
+// prefix produces the literal "null", which is decoded as no keys.
+func parseS3Keys(out string) ([]string, error) {
+	out = strings.TrimSpace(out)
+	if out == "" || out == "null" {
+		return nil, nil
+	}
+	var keys []string
+	if err := json.Unmarshal([]byte(out), &keys); err != nil {
+		return nil, fmt.Errorf("decode list-objects-v2 keys: %w", err)
+	}
+	return keys, nil
+}
+
+// FilterSSTKeys returns the keys in after that are not in before and that are
+// SST data files (.parquet). Manifest or metadata objects written during table
+// creation are excluded, so a non-empty result means the flush uploaded actual
+// SST data rather than just a manifest.
+func FilterSSTKeys(before, after []string) []string {
+	beforeSet := make(map[string]struct{}, len(before))
+	for _, k := range before {
+		beforeSet[k] = struct{}{}
+	}
+
+	var newKeys []string
+	for _, k := range after {
+		if _, ok := beforeSet[k]; ok {
+			continue
+		}
+		if strings.HasSuffix(k, ".parquet") {
+			newKeys = append(newKeys, k)
+		}
+	}
+	return newKeys
 }
 
 // LoadCR loads the CR from the input yaml file and unmarshals it into the given object.

@@ -1,0 +1,27 @@
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBStandalone
+metadata:
+  name: e2e-standalone-s3
+  namespace: default
+spec:
+  base:
+    main:
+      image: localhost:5001/greptime/greptimedb:latest
+  datanodeStorage:
+    fs:
+      storageRetainPolicy: Delete
+  wal:
+    raftEngine:
+      fs:
+        name: wal
+        storageClassName: standard
+        storageSize: 5Gi
+        mountPath: /wal
+        storageRetainPolicy: Delete
+  objectStorage:
+    s3:
+      bucket: greptimedb-bucket
+      root: e2e-standalone-s3
+      region: ap-southeast-1
+      endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
+      secretName: s3-credentials

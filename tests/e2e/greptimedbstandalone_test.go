@@ -40,4 +40,8 @@ var _ = Describe("Test GreptimeDBStandalone", func() {
 	It("Test a standalone with HTTP API server", func() {
 		greptimedbstandalone.TestStandaloneHTTPAPIServer(ctx, h)
 	})
+
+	It("Test a standalone with S3 object storage", func() {
+		greptimedbstandalone.TestStandaloneS3(ctx, h)
+	})
 })

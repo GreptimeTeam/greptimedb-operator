@@ -89,6 +89,10 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 		greptimedbcluster.TestClusterWithEmptyDir(ctx, h)
 	})
 
+	It("Test a cluster with S3 object storage", func() {
+		greptimedbcluster.TestS3ObjectStorage(ctx, h)
+	})
+
 	It("Test a cluster with enable ipv6", func() {
 		greptimedbcluster.TestClusterWithEnableIPv6(ctx, h)
 	})
