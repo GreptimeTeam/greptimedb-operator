@@ -47,6 +47,11 @@ const (
 	// body instead of the response header.
 	greptimeDBErrCodeIllegalStateValue uint32 = 1006
 
+	// greptimeDBErrCodeInvalidArguments is metasrv's StatusCode::InvalidArguments
+	// (1004). For the procedure status endpoint it means the procedure no longer
+	// exists (it was garbage-collected after finishing or failing).
+	greptimeDBErrCodeInvalidArguments uint32 = 1004
+
 	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Drains can
 	// run for minutes, but a single HTTP call must not hang forever.
 	metaHTTPServiceTimeout = 30 * time.Second
@@ -79,6 +84,12 @@ var (
 	// not help, so the error is surfaced instead of being classified as a
 	// transient failure.
 	ErrDatanodeDrainRejected = errors.New("metasrv rejected the drain request")
+
+	// ErrDatanodeDrainProcedureNotFound indicates metasrv no longer knows the
+	// procedure being polled (it was garbage-collected after it finished or
+	// failed). The caller must drop the tracked procedure and resubmit a fresh
+	// drain instead of polling a dead procedure forever.
+	ErrDatanodeDrainProcedureNotFound = errors.New("datanode drain procedure not found")
 
 	// metaHTTPClient is shared by every metasrv admin API call. It carries a
 	// timeout so a stuck request cannot block a reconcile forever.
@@ -244,6 +255,9 @@ func ProcedureStatus(ctx context.Context, metaHTTPServiceURL, procedureID string
 	}
 
 	if resp.statusCode != http.StatusOK {
+		if isProcedureNotFound(resp) {
+			return "", "", fmt.Errorf("%w: %s", ErrDatanodeDrainProcedureNotFound, procedureID)
+		}
 		return "", "", metasrvErrorFromResponse(resp, "query procedure status")
 	}
 
@@ -252,6 +266,13 @@ func ProcedureStatus(ctx context.Context, metaHTTPServiceURL, procedureID string
 		return "", "", err
 	}
 	return result.Status, result.Error, nil
+}
+
+// isProcedureNotFound reports whether a non-OK procedure status response means
+// the procedure no longer exists (metasrv garbage-collected it).
+func isProcedureNotFound(resp *httpResponse) bool {
+	var body metasrvErrorBody
+	return json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeInvalidArguments
 }
 
 // MarkDatanodeSchedulable restores scheduling for the datanode identified by nodeID,

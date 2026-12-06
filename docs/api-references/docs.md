@@ -202,7 +202,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
-| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) lets metasrv scatter regions to any available node; Rotate pins<br />regions to the temp datanode group for a rolling upgrade. Rotate deletes<br />the temp group after draining its leaders, so cleaning up the temp group's<br />follower replicas requires meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
+| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) submits the drain without a pinned target and lets metasrv<br />decide the destination; Rotate pins regions to the temp datanode group<br />for a rolling upgrade. Rotate deletes the temp group after draining its<br />leaders, so cleaning up the temp group's follower replicas requires<br />meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
 | `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. It is optional and may be omitted; its pod template and file<br />storage default to the formal datanode's and can be overridden per-field. |  |  |
 
 
@@ -265,7 +265,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `replicas` _integer_ | Replicas is the number of replicas of the datanode. |  |  |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the datanode. |  |  |
-| `draining` _[DatanodeDrainStatus](#datanodedrainstatus) array_ | Draining lists the datanodes that are currently being drained to be<br />removed from the cluster. |  |  |
+| `draining` _[DatanodeDrainStatus](#datanodedrainstatus) array_ | Draining lists the datanodes that are currently being drained, plus any<br />nodes whose drain already completed during the current scale-down. The<br />completed entries (status Done) are kept so a multi-node scale-down does<br />not resubmit a drain for a node it has already drained; they are cleared<br />once the operation finishes. |  |  |
 | `drainFailures` _integer_ | DrainFailures counts consecutive drain failures for the current drain<br />operation. It drives the retry backoff and is persisted so the backoff<br />survives an operator restart. It resets to zero once a node drains. |  |  |
 | `drainRetryAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#time-v1-meta)_ | DrainRetryAt is the earliest time the next drain submission is allowed.<br />It is persisted so the backoff deadline survives an operator restart and<br />holds even when a status write immediately re-enqueues the cluster. |  |  |
 | `rollingUpgrade` _[DatanodeRollingUpgrade](#datanoderollingupgrade)_ | RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
@@ -1096,7 +1096,7 @@ _Appears in:_
 
 | Field | Description |
 | --- | --- |
-| `scatter` | RollingUpdatePolicyScatter lets metasrv scatter the migrated regions to<br />any available datanode. This is the default policy.<br /> |
+| `scatter` | RollingUpdatePolicyScatter submits the drain without a pinned target, so<br />metasrv decides where to place the migrated regions. This is the default<br />policy.<br /> |
 | `rotate` | RollingUpdatePolicyRotate pins the migrated regions to the temp datanode<br />group so they can be rotated across nodes during a rolling upgrade.<br /> |
 
 

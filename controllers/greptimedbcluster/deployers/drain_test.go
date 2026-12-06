@@ -517,6 +517,71 @@ func TestIsOldPodRestartIgnoresDefaultedFieldRefAPIVersion(t *testing.T) {
 	}
 }
 
+func TestIsOldPodRestartUsesLastAppliedTemplate(t *testing.T) {
+	makeSts := func(template corev1.PodTemplateSpec) *appsv1.StatefulSet {
+		spec := appsv1.StatefulSetSpec{Template: template}
+		data, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(data)},
+			},
+			Spec: spec,
+		}
+	}
+
+	base := func() corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{
+			ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"e2e.greptime.io/rolling": "v1"}},
+			Spec: corev1.PodSpec{
+				InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+				Containers:     []corev1.Container{{Name: "main", Image: "db:v1"}},
+			},
+		}
+	}
+
+	d := &DatanodeDeployer{}
+
+	t.Run("identical templates do not restart", func(t *testing.T) {
+		if d.isOldPodRestart(*makeSts(base()), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = true for identical templates, want false")
+		}
+	})
+
+	// The following three fields are not compared by the legacy selective
+	// fallback; the last-applied-template comparison must catch them.
+	t.Run("lifecycle change restarts", func(t *testing.T) {
+		new := base()
+		new.Spec.Containers[0].Lifecycle = &corev1.Lifecycle{
+			PreStop: &corev1.LifecycleHandler{Exec: &corev1.ExecAction{Command: []string{"sleep", "5"}}},
+		}
+		if !d.isOldPodRestart(*makeSts(new), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = false for lifecycle change, want true")
+		}
+	})
+
+	t.Run("securityContext change restarts", func(t *testing.T) {
+		new := base()
+		new.Spec.Containers[0].SecurityContext = &corev1.SecurityContext{RunAsUser: ptr.To(int64(1000))}
+		if !d.isOldPodRestart(*makeSts(new), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = false for securityContext change, want true")
+		}
+	})
+
+	t.Run("volume change restarts", func(t *testing.T) {
+		new := base()
+		new.Spec.Volumes = append(new.Spec.Volumes, corev1.Volume{
+			Name:         "extra",
+			VolumeSource: corev1.VolumeSource{EmptyDir: &corev1.EmptyDirVolumeSource{}},
+		})
+		if !d.isOldPodRestart(*makeSts(new), *makeSts(base())) {
+			t.Fatal("isOldPodRestart() = false for volume change, want true")
+		}
+	})
+}
+
 func TestRollingUpgradePartition(t *testing.T) {
 	tests := []struct {
 		name string
@@ -1077,5 +1142,386 @@ func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	}
 	if calls != 0 {
 		t.Fatalf("metasrv calls = %d, want 0 before the deadline", calls)
+	}
+}
+
+func TestDrainNodeSkipsAlreadyDrainedNode(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// A node whose drain completed in a previous reconcile stays in the tracker
+	// with a Done status; drainNode must not resubmit a drain for it.
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1", status: common.ProcedureStateDone}}}
+
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if !drained {
+		t.Fatal("drainNode() drained = false, want true for an already-drained node")
+	}
+	if err != nil {
+		t.Fatalf("drainNode() error = %v, want nil", err)
+	}
+	if calls != 0 {
+		t.Fatalf("metasrv calls = %d, want 0 for an already-drained node", calls)
+	}
+}
+
+func TestIsOldPodRestartIgnoresOutOfBandDrift(t *testing.T) {
+	makeSts := func(template, appliedTemplate corev1.PodTemplateSpec) *appsv1.StatefulSet {
+		spec := appsv1.StatefulSetSpec{Template: appliedTemplate}
+		data, err := json.Marshal(spec)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return &appsv1.StatefulSet{
+			ObjectMeta: metav1.ObjectMeta{
+				Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(data)},
+			},
+			Spec: appsv1.StatefulSetSpec{Template: template},
+		}
+	}
+
+	base := func(image string) corev1.PodTemplateSpec {
+		return corev1.PodTemplateSpec{
+			Spec: corev1.PodSpec{
+				InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+				Containers:     []corev1.Container{{Name: "main", Image: image}},
+			},
+		}
+	}
+
+	d := &DatanodeDeployer{}
+
+	// The last-applied annotations match (both v1), but the live template image
+	// drifted to v2 out-of-band. Apply preserves the live template, so this is
+	// not a restart.
+	new := makeSts(base("db:v1"), base("db:v1"))
+	old := makeSts(base("db:v2"), base("db:v1"))
+	if d.isOldPodRestart(*new, *old) {
+		t.Fatal("isOldPodRestart() = true for out-of-band drift, want false (drift is preserved)")
+	}
+
+	// No drift and no operator change: no restart.
+	new = makeSts(base("db:v1"), base("db:v1"))
+	old = makeSts(base("db:v1"), base("db:v1"))
+	if d.isOldPodRestart(*new, *old) {
+		t.Fatal("isOldPodRestart() = true for matching templates, want false")
+	}
+}
+
+func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true},
+			},
+		},
+	}
+
+	// The operator's intended template (recorded in the last-applied annotation)
+	// has no readiness probe. The live template drifted: someone added a probe.
+	appliedTemplate := corev1.PodTemplateSpec{
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+			Containers:     []corev1.Container{{Name: "main", Image: "db:v1"}},
+		},
+	}
+	liveTemplate := *appliedTemplate.DeepCopy()
+	liveTemplate.Spec.Containers[0].ReadinessProbe = &corev1.Probe{
+		ProbeHandler: corev1.ProbeHandler{
+			Exec: &corev1.ExecAction{Command: []string{"cat", "/tmp/healthy"}},
+		},
+	}
+
+	appliedSpec, err := json.Marshal(appsv1.StatefulSetSpec{Template: appliedTemplate})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Labels:      map[string]string{"drifted": "true"},
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(appliedSpec)},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptr.To(int32(1)),
+			Template: liveTemplate,
+		},
+	}
+
+	newSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(appliedSpec)},
+		},
+		Spec: appsv1.StatefulSetSpec{
+			Replicas: ptr.To(int32(1)),
+			Template: appliedTemplate,
+		},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster, oldSts).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// Apply patches (the label differs), but it must preserve the drifted live
+	// template so the probe is not reverted, which would roll the pod without a
+	// drain.
+	err = d.Apply(context.Background(), cluster, []client.Object{newSts})
+	if !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
+	}
+
+	got := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(newSts), got); err != nil {
+		t.Fatalf("get statefulset: %v", err)
+	}
+	if got.Spec.Template.Spec.Containers[0].ReadinessProbe == nil {
+		t.Fatal("live readinessProbe drift was reverted, want it preserved")
+	}
+	if _, ok := got.Labels["drifted"]; ok {
+		t.Fatal("drifted label should have been removed by the patch")
+	}
+}
+
+func TestClearDrainMarker(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	cluster.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+		{NodeID: 7, ProcedureID: "p1", Status: common.ProcedureStateDone},
+		{NodeID: 8, ProcedureID: "p2", Status: common.ProcedureStateDone},
+	}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	d.clearDrainMarker(cluster, 7)
+
+	if len(cluster.Status.Datanode.Draining) != 1 || cluster.Status.Datanode.Draining[0].NodeID != 8 {
+		t.Fatalf("Draining after clearDrainMarker = %#v, want only node 8", cluster.Status.Datanode.Draining)
+	}
+}
+
+func TestEnsureDatanodeScaleSafetyClearsStaleDrain(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true},
+			},
+		},
+	}
+	cluster.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+		{NodeID: 1, ProcedureID: "p1", Status: common.ProcedureStateDone},
+		{NodeID: 2, ProcedureID: "p2", Status: common.ProcedureStateDone},
+	}
+
+	newSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-datanode", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))},
+	}
+	oldSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-datanode", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))},
+	}
+
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		Build()
+	// The fake client's structured-merge-diff validation does not support the
+	// uint64 node IDs in DatanodeDrainStatus, so status updates are no-ops here;
+	// the test asserts on the in-memory cluster status instead.
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	if err := d.ensureDatanodeScaleSafety(context.Background(), cluster, newSts, oldSts); err != nil {
+		t.Fatalf("ensureDatanodeScaleSafety() error = %v", err)
+	}
+
+	if len(cluster.Status.Datanode.Draining) != 0 {
+		t.Fatalf("Draining = %#v, want empty after scale-down took effect", cluster.Status.Datanode.Draining)
+	}
+}
+
+// statusNoopClient makes status updates no-ops so unit tests can observe the
+// in-memory status without the fake client's structured-merge-diff validation,
+// which does not support the uint64 fields in DatanodeDrainStatus.
+type statusNoopClient struct {
+	client.Client
+}
+
+func (c *statusNoopClient) Status() client.StatusWriter {
+	return statusNoopWriter{}
+}
+
+type statusNoopWriter struct{}
+
+func (statusNoopWriter) Create(_ context.Context, _ client.Object, _ client.Object, _ ...client.SubResourceCreateOption) error {
+	return nil
+}
+
+func (statusNoopWriter) Update(_ context.Context, _ client.Object, _ ...client.SubResourceUpdateOption) error {
+	return nil
+}
+
+func (statusNoopWriter) Patch(_ context.Context, _ client.Object, _ client.Patch, _ ...client.SubResourcePatchOption) error {
+	return nil
+}
+
+func (statusNoopWriter) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.SubResourceApplyOption) error {
+	return nil
+}
+
+func TestClearDrainStateUsesPersistedStatus(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	newClient := func(stored *v1alpha1.GreptimeDBCluster) (client.Client, *DatanodeDeployer) {
+		fakeClient := fake.NewClientBuilder().
+			WithScheme(scheme).
+			WithObjects(stored).
+			Build()
+		d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+		return fakeClient, d
+	}
+
+	t.Run("persisted marker is cleared even when in-memory list is empty", func(t *testing.T) {
+		stored := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+		stored.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+			{NodeID: 2, ProcedureID: "p1", Status: common.ProcedureStateDone},
+		}
+		stored.Status.Datanode.DrainFailures = 3
+
+		_, d := newClient(stored)
+
+		// Simulate the scale-up path: clearDrainMarker already removed node 2's
+		// marker in memory, but the persisted status still carries it.
+		cluster := stored.DeepCopy()
+		cluster.Status.Datanode.Draining = nil
+
+		if err := d.clearDrainState(context.Background(), cluster); err != nil {
+			t.Fatalf("clearDrainState() error = %v", err)
+		}
+		if len(cluster.Status.Datanode.Draining) != 0 {
+			t.Fatalf("Draining = %#v, want empty", cluster.Status.Datanode.Draining)
+		}
+		if cluster.Status.Datanode.DrainFailures != 0 {
+			t.Fatalf("DrainFailures = %d, want 0", cluster.Status.Datanode.DrainFailures)
+		}
+	})
+
+	t.Run("clean persisted status is a no-op", func(t *testing.T) {
+		stored := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+
+		_, d := newClient(stored)
+
+		cluster := stored.DeepCopy()
+		cluster.Status.Datanode.DrainFailures = 7
+
+		if err := d.clearDrainState(context.Background(), cluster); err != nil {
+			t.Fatalf("clearDrainState() error = %v", err)
+		}
+		// The persisted status is already clean, so the in-memory value is left
+		// alone (early return).
+		if cluster.Status.Datanode.DrainFailures != 7 {
+			t.Fatalf("DrainFailures = %d, want 7 (no-op when persisted status is clean)", cluster.Status.Datanode.DrainFailures)
+		}
+	})
+}
+
+func TestDrainNodeResubmitsWhenProcedureNotFound(t *testing.T) {
+	var submitCalls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodPost:
+			submitCalls++
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p-dead"})
+		case http.MethodGet:
+			w.WriteHeader(http.StatusBadRequest)
+			_ = json.NewEncoder(w).Encode(map[string]any{"code": 1004, "error": "Procedure not found: p-dead"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p-dead", status: common.ProcedureStateRunning}}}
+
+	// Polling the dead procedure drops it from the tracker and backs off.
+	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if drained {
+		t.Fatal("drainNode() drained = true, want false")
+	}
+	var retryErr *deployer.RetryError
+	if !errors.As(err, &retryErr) {
+		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+	}
+	if _, ok := tracker.get(7); ok {
+		t.Fatal("tracker still holds the dead procedure, want it dropped")
+	}
+	if submitCalls != 0 {
+		t.Fatalf("submit calls = %d, want 0 while polling the dead procedure", submitCalls)
+	}
+
+	// The next attempt (deadline cleared) must submit a fresh drain instead of
+	// polling the dead procedure.
+	cluster.Status.Datanode.DrainRetryAt = nil
+	cluster.Status.Datanode.DrainFailures = 0
+	_, err = d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if err == nil {
+		t.Fatal("drainNode() second call error = nil, want error")
+	}
+	if submitCalls != 1 {
+		t.Fatalf("submit calls = %d, want 1 (fresh resubmit)", submitCalls)
 	}
 }
