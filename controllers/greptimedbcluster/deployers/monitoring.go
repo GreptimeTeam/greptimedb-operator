@@ -311,6 +311,22 @@ func (b *monitoringBuilder) BuildGreptimeDBStandalone() deployer.Builder {
 		Spec: *b.Cluster.GetMonitoring().GetStandalone().DeepCopy(),
 	}
 
+	// The monitoring standalone follows the cluster's main container image when
+	// its image has not been explicitly set.
+	if standalone.Spec.Base == nil {
+		standalone.Spec.Base = &v1alpha1.PodTemplateSpec{}
+	}
+	if standalone.Spec.Base.MainContainer == nil {
+		standalone.Spec.Base.MainContainer = &v1alpha1.MainContainerSpec{}
+	}
+	if standalone.Spec.Base.MainContainer.Image == "" {
+		image := b.Cluster.GetBaseMainContainer().GetImage()
+		if image == "" {
+			image = v1alpha1.DefaultGreptimeDBImage
+		}
+		standalone.Spec.Base.MainContainer.Image = image
+	}
+
 	b.Objects = append(b.Objects, standalone)
 
 	return b
