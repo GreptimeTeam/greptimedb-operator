@@ -14,8 +14,11 @@
 
 name: 'PR Labeling'
 
+# Use `pull_request` instead of `pull_request_target`: GitHub blocks the latter
+# on public repositories by default. Labeling the PR only requires read access
+# to the checkout plus `pull-requests: write`, which `pull_request` provides.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize

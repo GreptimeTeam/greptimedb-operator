@@ -14,8 +14,11 @@
 
 name: Check PR Title
 
+# Use `pull_request` instead of `pull_request_target`: GitHub blocks the latter
+# on public repositories by default, and the latter is unnecessary here since
+# this workflow only needs to read the PR title and optionally apply a label.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - edited
