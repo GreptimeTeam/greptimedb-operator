@@ -31,6 +31,7 @@ permissions:
 
 jobs:
   labeler:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout sources
@@ -43,6 +44,7 @@ jobs:
           sync-labels: true
 
   size-label:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - uses: pascalgn/size-label-action@v0.5.7
