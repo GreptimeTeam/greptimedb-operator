@@ -21,11 +21,19 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 )
 
 const testProcedureID = "proc-1"
+
+func TestMain(m *testing.M) {
+	// The production retry delay is 1s; tests exercise up to 30 retry attempts
+	// and would otherwise take ~30s per test. Zero the delay for tests.
+	metaHTTPRetryDelay = 0
+	os.Exit(m.Run())
+}
 
 func TestSubmitDatanodeDrain(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
@@ -160,6 +168,36 @@ func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
 	}
 	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRunning) {
 		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRunning", err)
+	}
+}
+
+func TestMetasrvErrorFromResponseNotLeaderIsNotDrainRunning(t *testing.T) {
+	// An HA metasrv follower returns HTTP 500 + IllegalState (1006) with a
+	// "not leader" message. It must not be classified as "drain already running".
+	resp := &httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader, node addr: 10.244.3.102:3002"}`),
+	}
+	if err := metasrvErrorFromResponse(resp, "drain datanode"); errors.Is(err, ErrDatanodeDrainRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeDrainRunning", err)
+	}
+}
+
+func TestIsRetryableMetasrvErrorNotLeader(t *testing.T) {
+	resp := httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader"}`),
+	}
+	if !isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = false for not-leader 1006, want true")
+	}
+
+	resp = httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"Another drain procedure is running for datanode: 2"}`),
+	}
+	if isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = true for drain-running 1006, want false")
 	}
 }
 
