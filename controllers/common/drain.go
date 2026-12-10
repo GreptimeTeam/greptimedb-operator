@@ -55,6 +55,11 @@ const (
 	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Drains can
 	// run for minutes, but a single HTTP call must not hang forever.
 	metaHTTPServiceTimeout = 30 * time.Second
+
+	// metaHTTPRetryBudget bounds the whole retry loop (requests plus sleeps) so
+	// a stuck metasrv cannot hold a reconcile worker for the worst-case
+	// 30 * metaHTTPServiceTimeout + 29 * metaHTTPRetryDelay.
+	metaHTTPRetryBudget = 60 * time.Second
 )
 
 // Procedure states returned by the metasrv procedure status API.
@@ -93,7 +98,16 @@ var (
 
 	// metaHTTPClient is shared by every metasrv admin API call. It carries a
 	// timeout so a stuck request cannot block a reconcile forever.
-	metaHTTPClient = &http.Client{Timeout: metaHTTPServiceTimeout}
+	//
+	// Keep-alives are disabled on its transport: the meta Service is a ClusterIP
+	// that routes per TCP connection, so with keep-alives every retry could reuse
+	// one connection pinned to a follower and never reach the leader. A fresh
+	// connection per attempt gives the Service a fresh chance to pick the leader.
+	metaHTTPClient = func() *http.Client {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableKeepAlives = true
+		return &http.Client{Transport: transport, Timeout: metaHTTPServiceTimeout}
+	}()
 
 	// metaHTTPRetryDelay is the fixed delay between metasrv admin HTTP retries.
 	// It is a variable (not a const) so tests can set it to zero and avoid the
@@ -360,6 +374,9 @@ func httpGet(ctx context.Context, requestURL string) (*httpResponse, error) {
 // residual miss surfaces as a reconcile error + backoff; resolving the leader
 // (or retrying until a request lands on it) would close that gap.
 func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Reader, contentType string) (*httpResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, metaHTTPRetryBudget)
+	defer cancel()
+
 	var (
 		resp           httpResponse
 		lastErrMetasrv bool
@@ -400,11 +417,17 @@ func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Re
 			}
 			return nil
 		},
+		retry.Context(ctx),
 		retry.Attempts(30),
 		retry.Delay(metaHTTPRetryDelay),
 		retry.DelayType(retry.FixedDelay),
 	)
 	if err != nil {
+		// A deadline or cancellation surfaces as the context error rather than
+		// the last metasrv response or transport error.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if lastErrMetasrv {
 			// The last attempt got a real metasrv response; hand it back so the
 			// caller can produce a proper metasrv error from the body/status.

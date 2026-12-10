@@ -19,11 +19,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const testProcedureID = "proc-1"
@@ -158,6 +161,73 @@ func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
 	}
 	if calls < 3 {
 		t.Fatalf("expected at least 3 attempts, got %d", calls)
+	}
+}
+
+func TestSubmitDatanodeDrainRetriesAcrossConnections(t *testing.T) {
+	// The meta Service routes per TCP connection, not per request. Model that
+	// routing rule: the first connection lands on a follower and returns
+	// "not leader", the second lands on the leader. With keep-alives disabled
+	// each retry uses a fresh connection, so the second attempt succeeds.
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if conns.Load() == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	if err != nil {
+		t.Fatalf("SubmitDatanodeDrain() error: %v", err)
+	}
+	if id != testProcedureID {
+		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
+	}
+	if conns.Load() < 2 {
+		t.Fatalf("expected at least 2 connections, got %d", conns.Load())
+	}
+}
+
+func TestSubmitDatanodeDrainContextCancelledDuringRetryDelay(t *testing.T) {
+	old := metaHTTPRetryDelay
+	metaHTTPRetryDelay = time.Second
+	defer func() { metaHTTPRetryDelay = old }()
+
+	firstResponseSent := make(chan struct{})
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(firstResponseSent)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		<-firstResponseSent
+		cancel()
+	}()
+
+	_, err := SubmitDatanodeDrain(ctx, srv.URL, 7, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("SubmitDatanodeDrain() error = %v, want context.Canceled", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 request, got %d", calls.Load())
 	}
 }
 
