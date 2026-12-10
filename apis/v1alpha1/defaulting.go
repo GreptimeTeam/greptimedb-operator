@@ -315,13 +315,9 @@ func (in *GreptimeDBCluster) defaultMonitoringStandaloneSpec() *GreptimeDBStanda
 		standalone.Spec.EnableIPv6 = true
 	}
 
-	if image := in.GetBaseMainContainer().GetImage(); image != "" {
-		standalone.Spec.Base.MainContainer.Image = image
-	} else {
-		standalone.Spec.Base.MainContainer.Image = DefaultGreptimeDBImage
-	}
-
-	standalone.Spec.Version = getVersionFromImage(standalone.Spec.Base.MainContainer.Image)
+	// The monitoring standalone image is intentionally not defaulted here. It
+	// follows the cluster's main image in the monitoring deployer only when the
+	// user has not explicitly set one, so an explicit image is preserved.
 
 	// For better performance and easy management, the monitoring standalone use file storage by default.
 	standalone.Spec.DatanodeStorage = &DatanodeStorageSpec{
