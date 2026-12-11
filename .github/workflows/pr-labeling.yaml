@@ -14,8 +14,11 @@
 
 name: 'PR Labeling'
 
+# Use `pull_request` instead of `pull_request_target`: GitHub blocks the latter
+# on public repositories by default. Labeling the PR only requires read access
+# to the checkout plus `pull-requests: write`, which `pull_request` provides.
 on:
-  pull_request_target:
+  pull_request:
     types:
       - opened
       - synchronize
@@ -28,6 +31,7 @@ permissions:
 
 jobs:
   labeler:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - name: Checkout sources
@@ -40,6 +44,7 @@ jobs:
           sync-labels: true
 
   size-label:
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-24.04
     steps:
       - uses: pascalgn/size-label-action@v0.5.7
