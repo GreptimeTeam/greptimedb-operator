@@ -19,13 +19,24 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 )
 
 const testProcedureID = "proc-1"
+
+func TestMain(m *testing.M) {
+	// The production retry delay is 1s; tests exercise up to 30 retry attempts
+	// and would otherwise take ~30s per test. Zero the delay for tests.
+	metaHTTPRetryDelay = 0
+	os.Exit(m.Run())
+}
 
 func TestSubmitDatanodeDrain(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
@@ -153,6 +164,73 @@ func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
 	}
 }
 
+func TestSubmitDatanodeDrainRetriesAcrossConnections(t *testing.T) {
+	// The meta Service routes per TCP connection, not per request. Model that
+	// routing rule: the first connection lands on a follower and returns
+	// "not leader", the second lands on the leader. With keep-alives disabled
+	// each retry uses a fresh connection, so the second attempt succeeds.
+	var conns atomic.Int32
+	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if conns.Load() == 1 {
+			w.WriteHeader(http.StatusInternalServerError)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
+			return
+		}
+		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
+	}))
+	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateNew {
+			conns.Add(1)
+		}
+	}
+	srv.Start()
+	defer srv.Close()
+
+	id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	if err != nil {
+		t.Fatalf("SubmitDatanodeDrain() error: %v", err)
+	}
+	if id != testProcedureID {
+		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
+	}
+	if conns.Load() < 2 {
+		t.Fatalf("expected at least 2 connections, got %d", conns.Load())
+	}
+}
+
+func TestSubmitDatanodeDrainContextCancelledDuringRetryDelay(t *testing.T) {
+	old := metaHTTPRetryDelay
+	metaHTTPRetryDelay = time.Second
+	defer func() { metaHTTPRetryDelay = old }()
+
+	firstResponseSent := make(chan struct{})
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) == 1 {
+			close(firstResponseSent)
+		}
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
+	}))
+	defer srv.Close()
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	go func() {
+		<-firstResponseSent
+		cancel()
+	}()
+
+	_, err := SubmitDatanodeDrain(ctx, srv.URL, 7, nil)
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("SubmitDatanodeDrain() error = %v, want context.Canceled", err)
+	}
+	if calls.Load() != 1 {
+		t.Fatalf("expected 1 request, got %d", calls.Load())
+	}
+}
+
 func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
 	resp := &httpResponse{
 		statusCode: http.StatusInternalServerError,
@@ -160,6 +238,36 @@ func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
 	}
 	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRunning) {
 		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRunning", err)
+	}
+}
+
+func TestMetasrvErrorFromResponseNotLeaderIsNotDrainRunning(t *testing.T) {
+	// An HA metasrv follower returns HTTP 500 + IllegalState (1006) with a
+	// "not leader" message. It must not be classified as "drain already running".
+	resp := &httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader, node addr: 10.244.3.102:3002"}`),
+	}
+	if err := metasrvErrorFromResponse(resp, "drain datanode"); errors.Is(err, ErrDatanodeDrainRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeDrainRunning", err)
+	}
+}
+
+func TestIsRetryableMetasrvErrorNotLeader(t *testing.T) {
+	resp := httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader"}`),
+	}
+	if !isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = false for not-leader 1006, want true")
+	}
+
+	resp = httpResponse{
+		statusCode: http.StatusInternalServerError,
+		body:       []byte(`{"code":1006,"error":"Another drain procedure is running for datanode: 2"}`),
+	}
+	if isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = true for drain-running 1006, want false")
 	}
 }
 

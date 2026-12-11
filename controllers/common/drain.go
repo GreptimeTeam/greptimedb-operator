@@ -55,6 +55,11 @@ const (
 	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Drains can
 	// run for minutes, but a single HTTP call must not hang forever.
 	metaHTTPServiceTimeout = 30 * time.Second
+
+	// metaHTTPRetryBudget bounds the whole retry loop (requests plus sleeps) so
+	// a stuck metasrv cannot hold a reconcile worker for the worst-case
+	// 30 * metaHTTPServiceTimeout + 29 * metaHTTPRetryDelay.
+	metaHTTPRetryBudget = 60 * time.Second
 )
 
 // Procedure states returned by the metasrv procedure status API.
@@ -93,7 +98,21 @@ var (
 
 	// metaHTTPClient is shared by every metasrv admin API call. It carries a
 	// timeout so a stuck request cannot block a reconcile forever.
-	metaHTTPClient = &http.Client{Timeout: metaHTTPServiceTimeout}
+	//
+	// Keep-alives are disabled on its transport: the meta Service is a ClusterIP
+	// that routes per TCP connection, so with keep-alives every retry could reuse
+	// one connection pinned to a follower and never reach the leader. A fresh
+	// connection per attempt gives the Service a fresh chance to pick the leader.
+	metaHTTPClient = func() *http.Client {
+		transport := http.DefaultTransport.(*http.Transport).Clone()
+		transport.DisableKeepAlives = true
+		return &http.Client{Transport: transport, Timeout: metaHTTPServiceTimeout}
+	}()
+
+	// metaHTTPRetryDelay is the fixed delay between metasrv admin HTTP retries.
+	// It is a variable (not a const) so tests can set it to zero and avoid the
+	// 1s-per-attempt delay that would otherwise make retry-heavy tests slow.
+	metaHTTPRetryDelay = time.Second
 )
 
 // DrainErrorClass classifies a drain error so callers can choose a retry policy.
@@ -224,6 +243,22 @@ type httpResponse struct {
 	body       []byte
 }
 
+// isNotLeaderError reports whether a metasrv error response is the transient
+// "not leader" rejection returned by an HA metasrv follower.
+func isNotLeaderError(body []byte) bool {
+	return strings.Contains(strings.ToLower(string(body)), "not leader")
+}
+
+// hasIllegalStateCode reports whether the response carries metasrv's IllegalState
+// (1006) code, either as the x-greptime-err-code header or in the JSON body.
+func hasIllegalStateCode(resp httpResponse) bool {
+	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState {
+		return true
+	}
+	var body metasrvErrorBody
+	return json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeIllegalStateValue
+}
+
 // SubmitDatanodeDrain submits an asynchronous drain for the datanode identified by
 // nodeID and returns the procedure ID to poll. The drain fences the datanode and
 // migrates every leader region off it. If targetNodeID is non-nil, metasrv pins
@@ -333,12 +368,15 @@ func httpGet(ctx context.Context, requestURL string) (*httpResponse, error) {
 // The response body is fully read and closed before returning.
 //
 // Transient 5xx responses (e.g. the not-leader 500 from an HA metasrv) are
-// retried in place. With 5 attempts the residual not-leader failure rate is
-// (2/3)^5 ~ 13% for meta.replicas=3 and (4/5)^5 ~ 33% for meta.replicas=5,
+// retried in place. With 30 attempts the residual not-leader failure rate is
+// (2/3)^30 ~ 5e-6 for meta.replicas=3 and (4/5)^30 ~ 0.1% for meta.replicas=5,
 // because each attempt is balanced independently across the meta pods. Each
 // residual miss surfaces as a reconcile error + backoff; resolving the leader
 // (or retrying until a request lands on it) would close that gap.
 func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Reader, contentType string) (*httpResponse, error) {
+	ctx, cancel := context.WithTimeout(ctx, metaHTTPRetryBudget)
+	defer cancel()
+
 	var (
 		resp           httpResponse
 		lastErrMetasrv bool
@@ -379,11 +417,17 @@ func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Re
 			}
 			return nil
 		},
-		retry.Attempts(5),
-		retry.Delay(time.Second),
+		retry.Context(ctx),
+		retry.Attempts(30),
+		retry.Delay(metaHTTPRetryDelay),
 		retry.DelayType(retry.FixedDelay),
 	)
 	if err != nil {
+		// A deadline or cancellation surfaces as the context error rather than
+		// the last metasrv response or transport error.
+		if ctxErr := ctx.Err(); ctxErr != nil {
+			return nil, ctxErr
+		}
 		if lastErrMetasrv {
 			// The last attempt got a real metasrv response; hand it back so the
 			// caller can produce a proper metasrv error from the body/status.
@@ -407,12 +451,11 @@ func isRetryableMetasrvError(resp httpResponse) bool {
 		return false
 	}
 
-	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState {
-		return false
-	}
-
-	var body metasrvErrorBody
-	if json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeIllegalStateValue {
+	// metasrv returns IllegalState (1006) for both "not leader" (a transient
+	// rejection from an HA metasrv follower) and "drain already running" (a
+	// business rejection). Only the latter should stop the in-place retry;
+	// "not leader" is safe to retry until a request lands on the leader.
+	if hasIllegalStateCode(resp) && !isNotLeaderError(resp.body) {
 		return false
 	}
 	return true
@@ -428,9 +471,10 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 	hasBody := json.Unmarshal(resp.body, &body) == nil
 
 	// metasrv returns IllegalState (1006) when a drain is already running. The
-	// code may arrive as a header or in the JSON body.
-	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState ||
-		(hasBody && body.Code == greptimeDBErrCodeIllegalStateValue) {
+	// code may arrive as a header or in the JSON body. It also returns 1006 for
+	// the transient "not leader" rejection from an HA metasrv follower, so only
+	// classify as "drain already running" when the message is not "not leader".
+	if hasIllegalStateCode(*resp) && !isNotLeaderError(resp.body) {
 		return fmt.Errorf("%w: %s", ErrDatanodeDrainRunning, action)
 	}
 
