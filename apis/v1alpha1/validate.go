@@ -219,10 +219,8 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 		return fmt.Errorf("datanode.rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions")
 	}
 
-	if in.GetDatanode().GetRollingUpdatePolicy() == RollingUpdatePolicyRotate {
-		if !in.GetDatanode().IsEnableRollingUpdate() {
-			return fmt.Errorf("datanode.rollingUpdate.policy rotate requires rollingUpdate.enabled to be true")
-		}
+	if dn := in.GetDatanode(); dn != nil && dn.RollingUpdate != nil && dn.RollingUpdate.Policy != "" && !dn.RollingUpdate.Enabled {
+		return fmt.Errorf("datanode.rollingUpdate.policy %s requires rollingUpdate.enabled to be true", dn.RollingUpdate.Policy)
 	}
 
 	if err := validateTomlConfig(in.GetDatanode().GetConfig()); err != nil {

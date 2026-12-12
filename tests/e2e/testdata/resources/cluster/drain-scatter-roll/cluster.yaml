@@ -22,7 +22,7 @@ spec:
     replicas: 3
     rollingUpdate:
       enabled: true
-      # policy defaults to Scatter
+      policy: scatter
     storage:
       fs:
         storageRetainPolicy: Delete

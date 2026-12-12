@@ -194,6 +194,15 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 			t.Fatal("expected validation error, got nil")
 		}
 	})
+
+	t.Run("scatter without enabling rolling update", func(t *testing.T) {
+		cluster := base()
+		cluster.Spec.Datanode.RollingUpdate.Enabled = false
+		cluster.Spec.Datanode.RollingUpdate.Policy = RollingUpdatePolicyScatter
+		if err := cluster.Validate(); err == nil {
+			t.Fatal("expected validation error, got nil")
+		}
+	})
 }
 
 func TestSingleDatanodeNameRejected(t *testing.T) {
