@@ -707,10 +707,25 @@ func (d *DatanodeDeployer) ensureRollingUpgradeDrain(ctx context.Context, cluste
 		return nil
 	}
 
-	if spec.GetRollingUpdatePolicy() == v1alpha1.RollingUpdatePolicyRotate {
+	if rollingUpgradePolicy(spec, cluster.Status.Datanode.RollingUpgrade) == v1alpha1.RollingUpdatePolicyRotate {
 		return d.ensureRotateRollingUpgrade(ctx, cluster, newSts, oldSts)
 	}
 	return d.ensureScatterRollingUpgradeDrain(ctx, cluster, newSts, oldSts)
+}
+
+// rollingUpgradePolicy returns the policy a new or in-flight rolling upgrade
+// should use. An in-flight rollout keeps the policy that started it, so it is
+// not silently switched when the default changes across an operator upgrade.
+// Rollouts started before DatanodeRollingUpgrade.Policy existed leave it empty;
+// those used the previous Scatter default, so empty is treated as Scatter.
+func rollingUpgradePolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeRollingUpgrade) v1alpha1.RollingUpdatePolicy {
+	if ru != nil {
+		if ru.Policy == v1alpha1.RollingUpdatePolicyRotate {
+			return v1alpha1.RollingUpdatePolicyRotate
+		}
+		return v1alpha1.RollingUpdatePolicyScatter
+	}
+	return spec.GetRollingUpdatePolicy()
 }
 
 // ensureScatterRollingUpgradeDrain implements the Scatter rolling update policy:
@@ -731,6 +746,7 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 		ru = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: replicas - 1,
 			Phase:   v1alpha1.RollingUpgradePhaseDrain,
+			Policy:  v1alpha1.RollingUpdatePolicyScatter,
 		}
 		cluster.Status.Datanode.RollingUpgrade = ru
 	}
@@ -837,6 +853,7 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 		ru = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: replicas - 1,
 			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+			Policy:  v1alpha1.RollingUpdatePolicyRotate,
 		}
 		cluster.Status.Datanode.RollingUpgrade = ru
 		// Requeue so the temp datanode group is generated and created before the
@@ -1260,11 +1277,12 @@ func datanodeSpecForStatefulSet(cluster *v1alpha1.GreptimeDBCluster, stsName str
 
 // autoTempGroupConfigured reports whether the Rotate policy with a temp group is
 // configured and enabled for the single datanode, regardless of the rolling
-// upgrade phase.
+// upgrade phase. The policy is resolved through the getter so the default Rotate
+// policy is honored without persisting it to the spec.
 func autoTempGroupConfigured(cluster *v1alpha1.GreptimeDBCluster) bool {
 	dn := cluster.GetDatanode()
 	return dn != nil && dn.RollingUpdate != nil && dn.RollingUpdate.Enabled &&
-		dn.RollingUpdate.Policy == v1alpha1.RollingUpdatePolicyRotate &&
+		dn.GetRollingUpdatePolicy() == v1alpha1.RollingUpdatePolicyRotate &&
 		dn.RollingUpdate.TempGroup != nil
 }
 
@@ -1279,6 +1297,13 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 	}
 	ru := cluster.Status.Datanode.RollingUpgrade
 	if ru == nil || ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
+		return nil
+	}
+	// A rollout that was started as Scatter (explicitly, or before the Policy
+	// field existed) must not generate a temp group, even after the default
+	// policy changed to Rotate. Empty is the legacy marker for the previous
+	// Scatter default.
+	if ru.Policy != v1alpha1.RollingUpdatePolicyRotate {
 		return nil
 	}
 

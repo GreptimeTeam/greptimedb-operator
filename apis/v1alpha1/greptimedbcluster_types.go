@@ -1161,6 +1161,13 @@ type DatanodeRollingUpgrade struct {
 	// Phase is the current phase of the rolling upgrade.
 	// +optional
 	Phase RollingUpgradePhase `json:"phase,omitempty"`
+
+	// Policy records the rolling update policy that started this rollout, so an
+	// in-flight rollout keeps its original strategy even if the default policy
+	// changes across operator upgrades. It is empty for rollouts started before
+	// this field existed; those used the previous Scatter default.
+	// +optional
+	Policy RollingUpdatePolicy `json:"policy,omitempty"`
 }
 
 // DatanodeStatus is the status of datanode node.

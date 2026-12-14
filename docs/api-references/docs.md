@@ -221,6 +221,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `ordinal` _integer_ | Ordinal is the formal datanode ordinal being processed, counted from<br />replicas-1 down to 0. -1 means the temp group is being drained to the last<br />formal node. |  |  |
 | `phase` _[RollingUpgradePhase](#rollingupgradephase)_ | Phase is the current phase of the rolling upgrade. |  |  |
+| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy records the rolling update policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
 
 
 #### DatanodeSpec
@@ -1093,6 +1094,7 @@ them off a datanode.
 
 _Appears in:_
 - [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
+- [DatanodeRollingUpgrade](#datanoderollingupgrade)
 
 | Field | Description |
 | --- | --- |

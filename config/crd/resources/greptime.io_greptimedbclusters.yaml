@@ -36222,6 +36222,8 @@ spec:
                         type: integer
                       phase:
                         type: string
+                      policy:
+                        type: string
                     required:
                     - ordinal
                     type: object

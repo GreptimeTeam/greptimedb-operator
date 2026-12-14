@@ -54,8 +54,11 @@ func (in *GreptimeDBCluster) SetDefaults() error {
 	return nil
 }
 
-// defaultRollingUpdateTempGroup defaults the policy and temp group for the
-// Datanode rolling update.
+// defaultRollingUpdateTempGroup defaults the temp group for the Datanode rolling
+// update. The effective policy is resolved via GetRollingUpdatePolicy (which
+// defaults to Rotate) instead of persisting an explicit policy, so a cluster
+// that never set one can still disable rolling update later without tripping
+// the "policy requires enabled" validation.
 // The temp group always runs a single replica and inherits the formal datanode
 // template, so an empty tempGroup is a valid configuration.
 func (in *GreptimeDBCluster) defaultRollingUpdateTempGroup() {
@@ -63,10 +66,7 @@ func (in *GreptimeDBCluster) defaultRollingUpdateTempGroup() {
 	if dn == nil || dn.RollingUpdate == nil || !dn.RollingUpdate.Enabled {
 		return
 	}
-	if dn.RollingUpdate.Policy == "" {
-		dn.RollingUpdate.Policy = RollingUpdatePolicyRotate
-	}
-	if dn.RollingUpdate.Policy == RollingUpdatePolicyRotate && dn.RollingUpdate.TempGroup == nil {
+	if dn.GetRollingUpdatePolicy() == RollingUpdatePolicyRotate && dn.RollingUpdate.TempGroup == nil {
 		dn.RollingUpdate.TempGroup = &TempDatanodeGroupSpec{}
 	}
 }

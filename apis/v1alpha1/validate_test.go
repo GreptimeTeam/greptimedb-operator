@@ -205,6 +205,41 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 	})
 }
 
+func TestDatanodeRollingUpdateDisableAfterDefault(t *testing.T) {
+	cluster := &GreptimeDBCluster{
+		Spec: GreptimeDBClusterSpec{
+			ObjectStorageProvider: &ObjectStorageProviderSpec{
+				S3: &S3Storage{Bucket: "bucket", Region: "region", Root: "/"},
+			},
+			Datanode: &DatanodeSpec{
+				ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+				RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
+			},
+		},
+	}
+
+	// The operator defaults the spec and writes it back to the CR.
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatalf("SetDefaults() error = %v", err)
+	}
+
+	// Round-trip through the API representation like the API server does.
+	data, err := yaml.Marshal(cluster)
+	if err != nil {
+		t.Fatalf("marshal error = %v", err)
+	}
+	roundTripped := &GreptimeDBCluster{}
+	if err := yaml.Unmarshal(data, roundTripped); err != nil {
+		t.Fatalf("unmarshal error = %v", err)
+	}
+
+	// A user patches only enabled to false, leaving the defaulted spec intact.
+	roundTripped.Spec.Datanode.RollingUpdate.Enabled = false
+	if err := roundTripped.Validate(); err != nil {
+		t.Fatalf("Validate() after disabling rolling update = %v, want nil", err)
+	}
+}
+
 func TestSingleDatanodeNameRejected(t *testing.T) {
 	t.Run("single datanode with name is rejected", func(t *testing.T) {
 		cluster := &GreptimeDBCluster{
