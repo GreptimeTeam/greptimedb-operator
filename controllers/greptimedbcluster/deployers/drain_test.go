@@ -311,10 +311,26 @@ func TestRollingUpgradePolicyPreservesInFlightStrategy(t *testing.T) {
 
 	t.Run("legacy rollout with empty policy is scatter", func(t *testing.T) {
 		// Started before DatanodeRollingUpgrade.Policy existed under the old
-		// Scatter default.
+		// Scatter default, with no explicit rotate spec policy.
 		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}
 		if got := rollingUpgradePolicy(spec(""), ru); got != v1alpha1.RollingUpdatePolicyScatter {
 			t.Fatalf("rollingUpgradePolicy() = %q, want scatter", got)
+		}
+	})
+
+	t.Run("legacy explicit rotate with rotate-only phase stays rotate", func(t *testing.T) {
+		// The previous operator supported explicit rotate but wrote no status
+		// policy; PrepareTemp is a rotate-only phase.
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}
+		if got := rollingUpgradePolicy(spec(""), ru); got != v1alpha1.RollingUpdatePolicyRotate {
+			t.Fatalf("rollingUpgradePolicy() = %q, want rotate", got)
+		}
+	})
+
+	t.Run("legacy explicit rotate with drain phase honors rotate spec", func(t *testing.T) {
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}
+		if got := rollingUpgradePolicy(spec(v1alpha1.RollingUpdatePolicyRotate), ru); got != v1alpha1.RollingUpdatePolicyRotate {
+			t.Fatalf("rollingUpgradePolicy() = %q, want rotate", got)
 		}
 	})
 }
@@ -341,6 +357,33 @@ func TestAutoTempGroupSpecLegacyScatterRollout(t *testing.T) {
 
 	if got := autoTempGroupSpec(cluster); got != nil {
 		t.Fatalf("autoTempGroupSpec() = %v, want nil for a legacy Scatter rollout", got)
+	}
+}
+
+func TestAutoTempGroupSpecActiveRotationKeepsTempGroup(t *testing.T) {
+	// An in-flight rotation recorded as Rotate must keep its temp target even if
+	// the spec policy is changed to Scatter mid-rollout; the new Scatter setting
+	// only applies to the next rollout.
+	cluster := &v1alpha1.GreptimeDBCluster{
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.RollingUpdatePolicyScatter,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		Ordinal: 2,
+		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+	}
+
+	if got := autoTempGroupSpec(cluster); got == nil {
+		t.Fatal("autoTempGroupSpec() = nil, want temp group for the active rotation")
 	}
 }
 
