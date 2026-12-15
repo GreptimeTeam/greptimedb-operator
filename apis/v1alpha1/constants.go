@@ -101,6 +101,9 @@ const (
 	// DefaultVectorMemoryLimit is the default memory limit for the vector.
 	DefaultVectorMemoryLimit = "256Mi"
 
+	// DefaultVectorMaxReadBytes is the default max read bytes for the vector, 1 MiB.
+	DefaultVectorMaxReadBytes int64 = 1048576
+
 	// DefaultMonitoringTTL is the default retention time for monitoring data.
 	DefaultMonitoringTTL = "30d"
 )

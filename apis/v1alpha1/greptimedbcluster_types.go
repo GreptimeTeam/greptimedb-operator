@@ -849,6 +849,21 @@ type VectorSpec struct {
 	// The resources of the vector instance.
 	// +optional
 	Resources corev1.ResourceRequirements `json:"resources,omitempty"`
+
+	// MaxReadBytes is the maximum number of bytes to read from a single log file
+	// before switching to the next file. Defaults to 1 MiB.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxReadBytes int64 `json:"maxReadBytes,omitempty"`
+}
+
+// GetMaxReadBytes returns the max read bytes for the vector instance,
+// defaulting to DefaultVectorMaxReadBytes if unset.
+func (in *VectorSpec) GetMaxReadBytes() int64 {
+	if in != nil && in.MaxReadBytes > 0 {
+		return in.MaxReadBytes
+	}
+	return DefaultVectorMaxReadBytes
 }
 
 func (in *MonitoringSpec) IsEnabled() bool {

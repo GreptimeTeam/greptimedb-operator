@@ -35903,6 +35903,10 @@ spec:
                     properties:
                       image:
                         type: string
+                      maxReadBytes:
+                        format: int64
+                        minimum: 1
+                        type: integer
                       resources:
                         properties:
                           claims:

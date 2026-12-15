@@ -1343,6 +1343,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `image` _string_ | The image of the vector instance. |  |  |
 | `resources` _[ResourceRequirements](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#resourcerequirements-v1-core)_ | The resources of the vector instance. |  |  |
+| `maxReadBytes` _integer_ | MaxReadBytes is the maximum number of bytes to read from a single log file<br />before switching to the next file. Defaults to 1 MiB. |  | Minimum: 1 <br /> |
 
 
 #### WALProviderSpec

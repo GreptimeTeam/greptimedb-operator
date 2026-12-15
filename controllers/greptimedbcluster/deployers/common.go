@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"text/template"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
@@ -233,6 +234,7 @@ func (c *CommonBuilder) GenerateVectorConfigMap() (*corev1.ConfigMap, error) {
 		"AuditLogsPipelineName": common.AuditLogsPipelineName(c.Cluster.Namespace, c.Cluster.Name),
 		"MetricService":         fmt.Sprintf("http://%s:%d/v1/prometheus/write?db=public", svc, v1alpha1.DefaultHTTPPort),
 		"TTL":                   c.Cluster.GetMonitoring().TTL,
+		"MaxReadBytes":          strconv.FormatInt(c.Cluster.GetMonitoring().GetVector().GetMaxReadBytes(), 10),
 		"PodIP":                 "${POD_IP}",
 		"EnableAuditLogs":       fmt.Sprintf("%v", IsAuditLogEnabled(c.Cluster)),
 	}
