@@ -439,12 +439,12 @@ type RollingUpdatePolicy string
 
 const (
 	// RollingUpdatePolicyScatter submits the drain without a pinned target, so
-	// metasrv decides where to place the migrated regions. This is the default
-	// policy.
+	// metasrv decides where to place the migrated regions.
 	RollingUpdatePolicyScatter RollingUpdatePolicy = "scatter"
 
 	// RollingUpdatePolicyRotate pins the migrated regions to the temp datanode
-	// group so they can be rotated across nodes during a rolling upgrade.
+	// group so they can be rotated across nodes during a rolling upgrade. This
+	// is the default policy.
 	RollingUpdatePolicyRotate RollingUpdatePolicy = "rotate"
 )
 
@@ -457,11 +457,11 @@ type DatanodeRollingUpdateSpec struct {
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
-	// Policy defines how leader regions are placed when migrating. Scatter
-	// (default) submits the drain without a pinned target and lets metasrv
-	// decide the destination; Rotate pins regions to the temp datanode group
-	// for a rolling upgrade. Rotate deletes the temp group after draining its
-	// leaders, so cleaning up the temp group's follower replicas requires
+	// Policy defines how leader regions are placed when migrating. Rotate
+	// (default) pins regions to the temp datanode group for a rolling upgrade;
+	// Scatter submits the drain without a pinned target and lets metasrv decide
+	// the destination. Rotate deletes the temp group after draining its leaders,
+	// so cleaning up the temp group's follower replicas requires
 	// meta.enableRegionFailover.
 	// +kubebuilder:validation:Enum=scatter;rotate
 	// +optional
@@ -603,12 +603,12 @@ func (in *DatanodeSpec) IsEnableRollingUpdate() bool {
 }
 
 // GetRollingUpdatePolicy returns the rolling update policy of the datanode.
-// It defaults to RollingUpdatePolicyScatter.
+// It defaults to RollingUpdatePolicyRotate.
 func (in *DatanodeSpec) GetRollingUpdatePolicy() RollingUpdatePolicy {
 	if in != nil && in.RollingUpdate != nil && in.RollingUpdate.Policy != "" {
 		return in.RollingUpdate.Policy
 	}
-	return RollingUpdatePolicyScatter
+	return RollingUpdatePolicyRotate
 }
 
 // FlownodeSpec is the specification for flownode component.
@@ -1161,6 +1161,13 @@ type DatanodeRollingUpgrade struct {
 	// Phase is the current phase of the rolling upgrade.
 	// +optional
 	Phase RollingUpgradePhase `json:"phase,omitempty"`
+
+	// Policy records the rolling update policy that started this rollout, so an
+	// in-flight rollout keeps its original strategy even if the default policy
+	// changes across operator upgrades. It is empty for rollouts started before
+	// this field existed; those used the previous Scatter default.
+	// +optional
+	Policy RollingUpdatePolicy `json:"policy,omitempty"`
 }
 
 // DatanodeStatus is the status of datanode node.

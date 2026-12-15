@@ -354,6 +354,33 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 		}
 	})
 
+	t.Run("empty policy keeps the field empty, defaults rotate via getter and a temp group", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					RollingUpdate: &DatanodeRollingUpdateSpec{
+						Enabled: true,
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		// The raw policy field must stay empty so disabling rolling update later
+		// does not trip the "policy requires enabled" validation.
+		if cluster.Spec.Datanode.RollingUpdate.Policy != "" {
+			t.Fatalf("expected raw policy to stay empty, got %q", cluster.Spec.Datanode.RollingUpdate.Policy)
+		}
+		if got := cluster.Spec.Datanode.GetRollingUpdatePolicy(); got != RollingUpdatePolicyRotate {
+			t.Fatalf("expected getter to default to rotate, got %q", got)
+		}
+		if cluster.Spec.Datanode.RollingUpdate.TempGroup == nil {
+			t.Fatal("expected rotate policy to default TempGroup, got nil")
+		}
+	})
+
 	t.Run("scatter does not default a temp group", func(t *testing.T) {
 		cluster := &GreptimeDBCluster{
 			Spec: GreptimeDBClusterSpec{

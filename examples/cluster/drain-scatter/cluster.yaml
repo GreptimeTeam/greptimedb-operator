@@ -19,8 +19,7 @@ spec:
     replicas: 3
     rollingUpdate:
       enabled: true
-      # policy defaults to Scatter: metasrv scatters the migrated leader regions
-      # to any available datanode before a pod is restarted or removed.
+      policy: scatter
   objectStorage:
     s3:
       bucket: "greptimedb"

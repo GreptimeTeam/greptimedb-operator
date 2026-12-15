@@ -202,7 +202,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
-| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Scatter<br />(default) submits the drain without a pinned target and lets metasrv<br />decide the destination; Rotate pins regions to the temp datanode group<br />for a rolling upgrade. Rotate deletes the temp group after draining its<br />leaders, so cleaning up the temp group's follower replicas requires<br />meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
+| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Rotate<br />(default) pins regions to the temp datanode group for a rolling upgrade;<br />Scatter submits the drain without a pinned target and lets metasrv decide<br />the destination. Rotate deletes the temp group after draining its leaders,<br />so cleaning up the temp group's follower replicas requires<br />meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
 | `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. It is optional and may be omitted; its pod template and file<br />storage default to the formal datanode's and can be overridden per-field. |  |  |
 
 
@@ -221,6 +221,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `ordinal` _integer_ | Ordinal is the formal datanode ordinal being processed, counted from<br />replicas-1 down to 0. -1 means the temp group is being drained to the last<br />formal node. |  |  |
 | `phase` _[RollingUpgradePhase](#rollingupgradephase)_ | Phase is the current phase of the rolling upgrade. |  |  |
+| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy records the rolling update policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
 
 
 #### DatanodeSpec
@@ -1093,11 +1094,12 @@ them off a datanode.
 
 _Appears in:_
 - [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
+- [DatanodeRollingUpgrade](#datanoderollingupgrade)
 
 | Field | Description |
 | --- | --- |
-| `scatter` | RollingUpdatePolicyScatter submits the drain without a pinned target, so<br />metasrv decides where to place the migrated regions. This is the default<br />policy.<br /> |
-| `rotate` | RollingUpdatePolicyRotate pins the migrated regions to the temp datanode<br />group so they can be rotated across nodes during a rolling upgrade.<br /> |
+| `scatter` | RollingUpdatePolicyScatter submits the drain without a pinned target, so<br />metasrv decides where to place the migrated regions.<br /> |
+| `rotate` | RollingUpdatePolicyRotate pins the migrated regions to the temp datanode<br />group so they can be rotated across nodes during a rolling upgrade. This<br />is the default policy.<br /> |
 
 
 #### RollingUpgradePhase
