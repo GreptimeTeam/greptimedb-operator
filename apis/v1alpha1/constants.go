@@ -86,6 +86,15 @@ const (
 	// DefaultOTLPExportProtocol is the default OTLP tracing export protocol.
 	DefaultOTLPExportProtocol = "http"
 
+	// DefaultTracePipelineName is the default name of the trace pipeline used by the monitoring service.
+	DefaultTracePipelineName = "greptime_trace_v2"
+
+	// TracePipelineNameHeader is the HTTP header key for specifying the trace pipeline name.
+	TracePipelineNameHeader = "x-greptime-pipeline-name"
+
+	// HintTTLHeader is the HTTP header key for specifying the hint TTL.
+	HintTTLHeader = "x-greptime-hint-ttl"
+
 	// DefaultVectorImage is the default image for the vector.
 	DefaultVectorImage = "timberio/vector:0.49.0-debian"
 

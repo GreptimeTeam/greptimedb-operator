@@ -317,13 +317,6 @@ func (c *CommonBuilder) env(kind v1alpha1.RoleKind) []corev1.EnvVar {
 		},
 	}
 
-	if c.Cluster.GetMonitoring() != nil && c.Cluster.GetMonitoring().IsEnabled() {
-		envs = append(envs, corev1.EnvVar{
-			Name:  "OTEL_EXPORTER_OTLP_TRACES_HEADERS",
-			Value: "x-greptime-pipeline-name=greptime_trace_v1",
-		})
-	}
-
 	if c.Cluster.Spec.EnableIPv6 {
 		envs = append(envs, corev1.EnvVar{
 			Name:  deployer.EnvEnableIPv6,

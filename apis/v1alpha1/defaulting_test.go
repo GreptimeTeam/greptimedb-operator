@@ -421,3 +421,57 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 		}
 	})
 }
+
+func TestClusterSetDefaultsAppendsTracePipelineHeader(t *testing.T) {
+	const input = `
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBCluster
+metadata:
+  name: test-trace-pipeline-header
+  namespace: default
+spec:
+  base:
+    main:
+      image: greptime/greptimedb:latest
+  frontend:
+    replicas: 1
+  meta:
+    replicas: 1
+    backendStorage:
+      etcd:
+        endpoints:
+          - etcd.etcd-cluster.svc.cluster.local:2379
+    enableRegionFailover: true
+  datanode:
+    replicas: 1
+  objectStorage:
+    s3:
+      bucket: greptimedb
+      endpoint: s3.amazonaws.com
+      region: us-west-2
+      root: /greptimedb
+      secretName: s3-credentials
+  monitoring:
+    enabled: true
+  tracing:
+    headers:
+      authorization: Bearer test
+`
+
+	cluster := &GreptimeDBCluster{}
+	if err := yaml.Unmarshal([]byte(input), cluster); err != nil {
+		t.Fatalf("failed to unmarshal input: %v", err)
+	}
+
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatalf("SetDefaults() error = %v", err)
+	}
+
+	headers := cluster.Spec.Tracing.Headers
+	if headers["authorization"] != "Bearer test" {
+		t.Fatalf("expected user tracing header to be kept, got %v", headers)
+	}
+	if headers[TracePipelineNameHeader] != DefaultTracePipelineName {
+		t.Fatalf("expected %s to be %s, got %v", TracePipelineNameHeader, DefaultTracePipelineName, headers)
+	}
+}
