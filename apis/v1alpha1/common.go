@@ -722,14 +722,8 @@ type TracingSpec struct {
 	SampleRatio string `json:"sampleRatio,omitempty"`
 
 	// Headers are additional HTTP headers to add to OTLP HTTP requests.
-	// Only used when protocol is HTTP.
 	// +optional
 	Headers map[string]string `json:"headers,omitempty"`
-
-	// ExportProtocol is the OTLP tracing export protocol. Can be `grpc`/`http`.
-	// +optional
-	// +kubebuilder:validation:Enum:={"grpc", "http"}
-	ExportProtocol string `json:"exportProtocol,omitempty"`
 }
 
 // AuditLogSpec defines the configuration for audit logging

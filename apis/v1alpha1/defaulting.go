@@ -216,7 +216,6 @@ func (in *GreptimeDBCluster) defaultSpec() *GreptimeDBClusterSpec {
 				HintTTLHeader:           ttl,
 				TracePipelineNameHeader: DefaultTracePipelineName,
 			},
-			ExportProtocol: DefaultOTLPExportProtocol,
 		}
 	}
 

@@ -83,9 +83,6 @@ const (
 	// `0B` disables the size limit.
 	DefaultMaxLogDirSize = "0B"
 
-	// DefaultOTLPExportProtocol is the default OTLP tracing export protocol.
-	DefaultOTLPExportProtocol = "http"
-
 	// DefaultTracePipelineName is the default name of the trace pipeline used by the monitoring service.
 	DefaultTracePipelineName = "greptime_trace_v2"
 

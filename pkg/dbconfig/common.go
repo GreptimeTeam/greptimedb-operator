@@ -362,9 +362,6 @@ type TracingConfig struct {
 
 	// The OTLP headers, only valid when using OTLP HTTP protocol.
 	Headers *map[string]string `tomlmapping:"logging.otlp_headers"`
-
-	// The OTLP tracing export protocol. Can be `grpc`/`http`.
-	ExportProtocol *string `tomlmapping:"logging.otlp_export_protocol"`
 }
 
 // ConfigureTracing configures the tracing config with the given tracing spec.
@@ -384,9 +381,6 @@ func (c *TracingConfig) ConfigureTracing(spec *v1alpha1.TracingSpec) {
 		c.SampleRatio = ptr.To(sampleRatio)
 		if len(spec.Headers) > 0 {
 			c.Headers = &spec.Headers
-		}
-		if len(spec.ExportProtocol) > 0 {
-			c.ExportProtocol = ptr.To(spec.ExportProtocol)
 		}
 	}
 }
