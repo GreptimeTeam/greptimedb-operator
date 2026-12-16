@@ -32,6 +32,7 @@ import (
 const (
 	LastAppliedResourceSpec = "controller.greptime.io/last-applied-resource-spec"
 	ConfigHash              = "controller.greptime.io/config-hash"
+	VectorConfigHash        = "controller.greptime.io/vector-config-hash"
 )
 
 // Builder is the interface for building K8s resources.
