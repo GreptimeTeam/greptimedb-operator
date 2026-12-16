@@ -290,8 +290,13 @@ func (b *metaBuilder) BuildDeployment() deployer.Builder {
 		return b
 	}
 
-	deployment.Spec.Template.Annotations = util.MergeStringMap(deployment.Spec.Template.Annotations,
-		map[string]string{deployer.ConfigHash: util.CalculateConfigHash(configData)})
+	annotations, err := b.configAnnotations(configData)
+	if err != nil {
+		b.Err = err
+		return b
+	}
+
+	deployment.Spec.Template.Annotations = util.MergeStringMap(deployment.Spec.Template.Annotations, annotations)
 
 	b.Objects = append(b.Objects, deployment)
 

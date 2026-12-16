@@ -19,6 +19,7 @@ import (
 	"context"
 	"fmt"
 	"io/fs"
+	"strconv"
 	"text/template"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
@@ -35,6 +36,7 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/controllers/greptimedbcluster/deployers/config"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/dbconfig"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
+	"github.com/GreptimeTeam/greptimedb-operator/pkg/util"
 )
 
 // CommonDeployer is the common deployer for all components of GreptimeDBCluster.
@@ -222,38 +224,8 @@ func (c *CommonBuilder) AddVectorSidecar(template *corev1.PodTemplateSpec, kind 
 }
 
 func (c *CommonBuilder) GenerateVectorConfigMap() (*corev1.ConfigMap, error) {
-	standaloneName := common.ResourceName(c.Cluster.Name+"-monitor", v1alpha1.StandaloneRoleKind)
-	svc := fmt.Sprintf("%s.%s.svc.cluster.local", standaloneName, c.Cluster.Namespace)
-	vars := map[string]string{
-		"ClusterName":           c.Cluster.Name,
-		"LogsTableName":         constant.LogsTableName,
-		"LogsPipelineName":      common.LogsPipelineName(c.Cluster.Namespace, c.Cluster.Name),
-		"LoggingService":        fmt.Sprintf("http://%s:%d", svc, v1alpha1.DefaultHTTPPort),
-		"AuditLogsTableName":    constant.AuditLogsTableName,
-		"AuditLogsPipelineName": common.AuditLogsPipelineName(c.Cluster.Namespace, c.Cluster.Name),
-		"MetricService":         fmt.Sprintf("http://%s:%d/v1/prometheus/write?db=public", svc, v1alpha1.DefaultHTTPPort),
-		"TTL":                   c.Cluster.GetMonitoring().TTL,
-		"PodIP":                 "${POD_IP}",
-		"EnableAuditLogs":       fmt.Sprintf("%v", IsAuditLogEnabled(c.Cluster)),
-	}
-	if c.Cluster.Spec.EnableIPv6 {
-		vars["MetricsEndpoint"] = fmt.Sprintf("http://[${POD_IP}]:%d/metrics", v1alpha1.DefaultHTTPPort)
-	} else {
-		vars["MetricsEndpoint"] = fmt.Sprintf("http://${POD_IP}:%d/metrics", v1alpha1.DefaultHTTPPort)
-	}
-
-	vectorConfigTemplate, err := c.vectorConfigTemplate()
+	data, err := c.vectorConfigData()
 	if err != nil {
-		return nil, err
-	}
-
-	var buf bytes.Buffer
-	tmpl, err := template.New("vector-config").Parse(vectorConfigTemplate)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := tmpl.Execute(&buf, vars); err != nil {
 		return nil, err
 	}
 
@@ -267,11 +239,85 @@ func (c *CommonBuilder) GenerateVectorConfigMap() (*corev1.ConfigMap, error) {
 			Namespace: c.Cluster.Namespace,
 		},
 		Data: map[string]string{
-			"vector.yaml": buf.String(),
+			"vector.yaml": data,
 		},
 	}
 
 	return configmap, nil
+}
+
+// vectorConfigData renders the Vector configuration from the template.
+func (c *CommonBuilder) vectorConfigData() (string, error) {
+	standaloneName := common.ResourceName(c.Cluster.Name+"-monitor", v1alpha1.StandaloneRoleKind)
+	svc := fmt.Sprintf("%s.%s.svc.cluster.local", standaloneName, c.Cluster.Namespace)
+	vars := map[string]string{
+		"ClusterName":           c.Cluster.Name,
+		"LogsTableName":         constant.LogsTableName,
+		"LogsPipelineName":      common.LogsPipelineName(c.Cluster.Namespace, c.Cluster.Name),
+		"LoggingService":        fmt.Sprintf("http://%s:%d", svc, v1alpha1.DefaultHTTPPort),
+		"AuditLogsTableName":    constant.AuditLogsTableName,
+		"AuditLogsPipelineName": common.AuditLogsPipelineName(c.Cluster.Namespace, c.Cluster.Name),
+		"MetricService":         fmt.Sprintf("http://%s:%d/v1/prometheus/write?db=public", svc, v1alpha1.DefaultHTTPPort),
+		"TTL":                   c.Cluster.GetMonitoring().TTL,
+		"MaxReadBytes":          strconv.FormatInt(c.Cluster.GetMonitoring().GetVector().GetMaxReadBytes(), 10),
+		"PodIP":                 "${POD_IP}",
+		"EnableAuditLogs":       fmt.Sprintf("%v", IsAuditLogEnabled(c.Cluster)),
+	}
+	if c.Cluster.Spec.EnableIPv6 {
+		vars["MetricsEndpoint"] = fmt.Sprintf("http://[${POD_IP}]:%d/metrics", v1alpha1.DefaultHTTPPort)
+	} else {
+		vars["MetricsEndpoint"] = fmt.Sprintf("http://${POD_IP}:%d/metrics", v1alpha1.DefaultHTTPPort)
+	}
+
+	vectorConfigTemplate, err := c.vectorConfigTemplate()
+	if err != nil {
+		return "", err
+	}
+
+	var buf bytes.Buffer
+	tmpl, err := template.New("vector-config").Parse(vectorConfigTemplate)
+	if err != nil {
+		return "", err
+	}
+
+	if err := tmpl.Execute(&buf, vars); err != nil {
+		return "", err
+	}
+
+	return buf.String(), nil
+}
+
+// vectorConfigHash returns the hash of the rendered Vector configuration, or an
+// empty string when the Vector sidecar is not enabled.
+func (c *CommonBuilder) vectorConfigHash() (string, error) {
+	if !c.Cluster.GetMonitoring().IsEnabled() || c.Cluster.GetMonitoring().GetVector() == nil {
+		return "", nil
+	}
+
+	data, err := c.vectorConfigData()
+	if err != nil {
+		return "", err
+	}
+
+	return util.CalculateConfigHash([]byte(data)), nil
+}
+
+// configAnnotations returns the pod template annotations containing the hashes
+// of the database and Vector configurations.
+func (c *CommonBuilder) configAnnotations(configData []byte) (map[string]string, error) {
+	annotations := map[string]string{
+		deployer.ConfigHash: util.CalculateConfigHash(configData),
+	}
+
+	vectorConfigHash, err := c.vectorConfigHash()
+	if err != nil {
+		return nil, err
+	}
+	if vectorConfigHash != "" {
+		annotations[deployer.VectorConfigHash] = vectorConfigHash
+	}
+
+	return annotations, nil
 }
 
 func (c *CommonBuilder) vectorConfigTemplate() (string, error) {

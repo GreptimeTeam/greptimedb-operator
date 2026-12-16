@@ -200,6 +200,7 @@ func (in *GreptimeDBCluster) defaultSpec() *GreptimeDBClusterSpec {
 						corev1.ResourceMemory: resource.MustParse(DefaultVectorMemoryLimit),
 					},
 				},
+				MaxReadBytes: DefaultVectorMaxReadBytes,
 			},
 		}
 

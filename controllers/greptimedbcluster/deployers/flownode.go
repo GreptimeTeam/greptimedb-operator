@@ -212,8 +212,13 @@ func (b *flownodeBuilder) BuildStatefulSet() deployer.Builder {
 		return b
 	}
 
-	sts.Spec.Template.Annotations = util.MergeStringMap(sts.Spec.Template.Annotations,
-		map[string]string{deployer.ConfigHash: util.CalculateConfigHash(configData)})
+	annotations, err := b.configAnnotations(configData)
+	if err != nil {
+		b.Err = err
+		return b
+	}
+
+	sts.Spec.Template.Annotations = util.MergeStringMap(sts.Spec.Template.Annotations, annotations)
 
 	b.Objects = append(b.Objects, sts)
 

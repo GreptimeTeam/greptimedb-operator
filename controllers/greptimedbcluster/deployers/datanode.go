@@ -1739,8 +1739,12 @@ func (b *datanodeBuilder) generateDatanodeStatefulSet(groupID *int32, spec *v1al
 		return nil, err
 	}
 
-	sts.Spec.Template.Annotations = util.MergeStringMap(sts.Spec.Template.Annotations,
-		map[string]string{deployer.ConfigHash: util.CalculateConfigHash(configData)})
+	annotations, err := b.configAnnotations(configData)
+	if err != nil {
+		return nil, err
+	}
+
+	sts.Spec.Template.Annotations = util.MergeStringMap(sts.Spec.Template.Annotations, annotations)
 
 	return sts, nil
 }

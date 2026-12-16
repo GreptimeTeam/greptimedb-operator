@@ -5,7 +5,7 @@ sources:
     include:
       - /logs/greptimedb-err.*
       - /logs/greptimedb.*
-    max_read_bytes: 536870912
+    max_read_bytes: {{ .MaxReadBytes }}
 
 {{ if eq .EnableAuditLogs "true" }}
   audit_logs:
@@ -13,7 +13,7 @@ sources:
     data_dir: /audit-logs
     include:
       - /audit-logs/*
-    max_read_bytes: 536870912
+    max_read_bytes: {{ .MaxReadBytes }}
 {{ end }}
 
   metrics:
