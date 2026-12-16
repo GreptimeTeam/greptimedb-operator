@@ -17,6 +17,7 @@ package dbconfig
 import (
 	"fmt"
 	"reflect"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
@@ -797,5 +798,49 @@ func TestFromStandaloneDisablesHTTPAPIServer(t *testing.T) {
 
 	if len(data) != 0 {
 		t.Errorf("generated config should be empty when the HTTP API server is disabled, got: '%s'", string(data))
+	}
+}
+
+func TestFromClusterForDatanodeConfigWithTracingFixedHTTPProtocol(t *testing.T) {
+	testCluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test-cluster",
+			Namespace: "default",
+		},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{
+					Logging: &v1alpha1.LoggingSpec{
+						Level:   v1alpha1.LoggingLevelInfo,
+						LogsDir: "/data/greptimedb/logs",
+						Format:  v1alpha1.LogFormatJSON,
+					},
+					Tracing: &v1alpha1.TracingSpec{
+						Enabled:     ptr.To(true),
+						Endpoint:    "http://127.0.0.1:4317",
+						SampleRatio: "1.0",
+						Headers: map[string]string{
+							"x-greptime-pipeline-name": "greptime_trace_v2",
+						},
+					},
+				},
+			},
+		},
+	}
+
+	data, err := FromCluster(testCluster, testCluster.GetDatanode())
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	config := string(data)
+	for _, want := range []string{
+		`otlp_export_protocol = "http"`,
+		`otlp_headers`,
+		`x-greptime-pipeline-name`,
+	} {
+		if !strings.Contains(config, want) {
+			t.Errorf("generated config does not contain %q:\n%s", want, config)
+		}
 	}
 }
