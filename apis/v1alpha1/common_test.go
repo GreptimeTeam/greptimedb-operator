@@ -63,7 +63,7 @@ func TestServiceSpecGetPorts(t *testing.T) {
 	}
 }
 
-func TestDatanodeSpecIsEnableRollingUpdate(t *testing.T) {
+func TestDatanodeSpecIsMigrateRegionEnabled(t *testing.T) {
 	tests := []struct {
 		name string
 		spec *DatanodeSpec
@@ -71,14 +71,14 @@ func TestDatanodeSpecIsEnableRollingUpdate(t *testing.T) {
 	}{
 		{name: "nil spec", spec: nil, want: false},
 		{name: "nil rolling update", spec: &DatanodeSpec{}, want: false},
-		{name: "explicit false", spec: &DatanodeSpec{RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: false}}, want: false},
-		{name: "explicit true", spec: &DatanodeSpec{RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true}}, want: true},
+		{name: "explicit false", spec: &DatanodeSpec{MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{Enabled: false}}, want: false},
+		{name: "explicit true", spec: &DatanodeSpec{MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{Enabled: true}}, want: true},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := tt.spec.IsEnableRollingUpdate(); got != tt.want {
-				t.Fatalf("IsEnableRollingUpdate() = %v, want %v", got, tt.want)
+			if got := tt.spec.IsMigrateRegionEnabled(); got != tt.want {
+				t.Fatalf("IsMigrateRegionEnabled() = %v, want %v", got, tt.want)
 			}
 		})
 	}

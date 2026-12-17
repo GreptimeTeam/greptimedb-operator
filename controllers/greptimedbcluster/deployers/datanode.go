@@ -500,7 +500,7 @@ func (d *DatanodeDeployer) ensureDatanodeScaleSafety(ctx context.Context, cluste
 	if err != nil {
 		return err
 	}
-	if !spec.IsEnableRollingUpdate() {
+	if !spec.IsMigrateRegionEnabled() {
 		return nil
 	}
 
@@ -693,7 +693,7 @@ func (d *DatanodeDeployer) ensureRollingUpgradeDrain(ctx context.Context, cluste
 	if err != nil {
 		return err
 	}
-	if !spec.IsEnableRollingUpdate() {
+	if !spec.IsMigrateRegionEnabled() {
 		return nil
 	}
 	if d.isDrainUnsupported(cluster) {
@@ -707,37 +707,37 @@ func (d *DatanodeDeployer) ensureRollingUpgradeDrain(ctx context.Context, cluste
 		return nil
 	}
 
-	if rollingUpgradePolicy(spec, cluster.Status.Datanode.RollingUpgrade) == v1alpha1.RollingUpdatePolicyRotate {
+	if migrateRegionPolicy(spec, cluster.Status.Datanode.RollingUpgrade) == v1alpha1.MigrateRegionPolicyRotate {
 		return d.ensureRotateRollingUpgrade(ctx, cluster, newSts, oldSts)
 	}
 	return d.ensureScatterRollingUpgradeDrain(ctx, cluster, newSts, oldSts)
 }
 
-// rollingUpgradePolicy returns the policy a new or in-flight rolling upgrade
+// migrateRegionPolicy returns the policy a new or in-flight rolling upgrade
 // should use. An in-flight rollout keeps the policy that started it, so it is
 // not silently switched when the default changes across an operator upgrade.
 // Rollouts started before DatanodeRollingUpgrade.Policy existed leave it empty;
 // for those, rotate-only phases identify a legacy Rotate rollout, an explicitly
 // set Rotate spec policy is honored during the shared Drain/Upgrade phases, and
 // anything else falls back to the previous Scatter default.
-func rollingUpgradePolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeRollingUpgrade) v1alpha1.RollingUpdatePolicy {
+func migrateRegionPolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeRollingUpgrade) v1alpha1.MigrateRegionPolicy {
 	if ru == nil {
-		return spec.GetRollingUpdatePolicy()
+		return spec.GetMigrateRegionPolicy()
 	}
 	switch ru.Policy {
-	case v1alpha1.RollingUpdatePolicyRotate:
-		return v1alpha1.RollingUpdatePolicyRotate
-	case v1alpha1.RollingUpdatePolicyScatter:
-		return v1alpha1.RollingUpdatePolicyScatter
+	case v1alpha1.MigrateRegionPolicyRotate:
+		return v1alpha1.MigrateRegionPolicyRotate
+	case v1alpha1.MigrateRegionPolicyScatter:
+		return v1alpha1.MigrateRegionPolicyScatter
 	}
 	// Empty policy: the rollout predates DatanodeRollingUpgrade.Policy.
 	if ru.Phase == v1alpha1.RollingUpgradePhasePrepareTemp || ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
-		return v1alpha1.RollingUpdatePolicyRotate
+		return v1alpha1.MigrateRegionPolicyRotate
 	}
-	if spec.RollingUpdate != nil && spec.RollingUpdate.Policy == v1alpha1.RollingUpdatePolicyRotate {
-		return v1alpha1.RollingUpdatePolicyRotate
+	if spec.MigrateRegionBeforeTermination != nil && spec.MigrateRegionBeforeTermination.Policy == v1alpha1.MigrateRegionPolicyRotate {
+		return v1alpha1.MigrateRegionPolicyRotate
 	}
-	return v1alpha1.RollingUpdatePolicyScatter
+	return v1alpha1.MigrateRegionPolicyScatter
 }
 
 // ensureScatterRollingUpgradeDrain implements the Scatter rolling update policy:
@@ -758,7 +758,7 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 		ru = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: replicas - 1,
 			Phase:   v1alpha1.RollingUpgradePhaseDrain,
-			Policy:  v1alpha1.RollingUpdatePolicyScatter,
+			Policy:  v1alpha1.MigrateRegionPolicyScatter,
 		}
 		cluster.Status.Datanode.RollingUpgrade = ru
 	}
@@ -865,7 +865,7 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 		ru = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: replicas - 1,
 			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
-			Policy:  v1alpha1.RollingUpdatePolicyRotate,
+			Policy:  v1alpha1.MigrateRegionPolicyRotate,
 		}
 		cluster.Status.Datanode.RollingUpgrade = ru
 		// Requeue so the temp datanode group is generated and created before the
@@ -1294,7 +1294,7 @@ func datanodeSpecForStatefulSet(cluster *v1alpha1.GreptimeDBCluster, stsName str
 // upgrade completes.
 func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSpec {
 	dn := cluster.GetDatanode()
-	if dn == nil || dn.RollingUpdate == nil || !dn.RollingUpdate.Enabled || dn.RollingUpdate.TempGroup == nil {
+	if dn == nil || dn.MigrateRegionBeforeTermination == nil || !dn.MigrateRegionBeforeTermination.Enabled || dn.MigrateRegionBeforeTermination.TempGroup == nil {
 		return nil
 	}
 	ru := cluster.Status.Datanode.RollingUpgrade
@@ -1304,7 +1304,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 	// Use the same policy decision as the drain dispatch so the temp group stays
 	// available to an active rotation even if the spec policy was changed
 	// mid-rollout, and a legacy Scatter rollout never generates one.
-	if rollingUpgradePolicy(dn, ru) != v1alpha1.RollingUpdatePolicyRotate {
+	if migrateRegionPolicy(dn, ru) != v1alpha1.MigrateRegionPolicyRotate {
 		return nil
 	}
 
@@ -1314,10 +1314,10 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 	spec.Replicas = ptr.To(int32(1))
 	// The temp group does not migrate its own regions and uses the group ID for
 	// its node ID.
-	spec.RollingUpdate = nil
+	spec.MigrateRegionBeforeTermination = nil
 	spec.StartNodeID = nil
 
-	if tempGroup := dn.RollingUpdate.TempGroup; tempGroup != nil {
+	if tempGroup := dn.MigrateRegionBeforeTermination.TempGroup; tempGroup != nil {
 		if spec.Template == nil {
 			spec.Template = &v1alpha1.PodTemplateSpec{}
 		}
@@ -1716,7 +1716,7 @@ func (b *datanodeBuilder) generateDatanodeStatefulSet(groupID *int32, spec *v1al
 			Template: b.generatePodTemplateSpec(spec, groupID),
 			UpdateStrategy: appsv1.StatefulSetUpdateStrategy{
 				Type:          appsv1.RollingUpdateStatefulSetStrategyType,
-				RollingUpdate: spec.StatefulSetRollingUpdate,
+				RollingUpdate: spec.RollingUpdate,
 			},
 		},
 	}

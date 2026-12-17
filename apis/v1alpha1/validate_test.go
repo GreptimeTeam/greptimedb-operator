@@ -93,7 +93,7 @@ func expectError(name string) bool {
 	return strings.Contains(name, "error")
 }
 
-func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
+func TestDatanodeMigrateRegionRequiresObjectStorage(t *testing.T) {
 	newCluster := func(datanode *DatanodeSpec, objectStorage *ObjectStorageProviderSpec) *GreptimeDBCluster {
 		return &GreptimeDBCluster{
 			Spec: GreptimeDBClusterSpec{
@@ -108,8 +108,8 @@ func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 
 	t.Run("single datanode without object storage", func(t *testing.T) {
 		cluster := newCluster(&DatanodeSpec{
-			ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-			RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
+			ComponentSpec:                  ComponentSpec{Replicas: ptr.To(int32(3))},
+			MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{Enabled: true},
 		}, nil)
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
@@ -118,8 +118,8 @@ func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 
 	t.Run("single datanode with object storage", func(t *testing.T) {
 		cluster := newCluster(&DatanodeSpec{
-			ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-			RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
+			ComponentSpec:                  ComponentSpec{Replicas: ptr.To(int32(3))},
+			MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{Enabled: true},
 		}, objectStorage)
 		if err := cluster.Validate(); err != nil {
 			t.Fatalf("expected no error, got %v", err)
@@ -130,9 +130,9 @@ func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 		cluster := newCluster(nil, objectStorage)
 		cluster.Spec.DatanodeGroups = []*DatanodeSpec{
 			{
-				Name:          "read",
-				ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
+				Name:                           "read",
+				ComponentSpec:                  ComponentSpec{Replicas: ptr.To(int32(3))},
+				MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{Enabled: true},
 			},
 		}
 		if err := cluster.Validate(); err == nil {
@@ -152,7 +152,7 @@ func TestDatanodeRollingUpdateRequiresObjectStorage(t *testing.T) {
 	})
 }
 
-func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
+func TestDatanodeMigrateRegionPolicyRotate(t *testing.T) {
 	objectStorage := &ObjectStorageProviderSpec{
 		S3: &S3Storage{Bucket: "bucket", Region: "region", Root: "/"},
 	}
@@ -163,9 +163,9 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 				ObjectStorageProvider: objectStorage,
 				Datanode: &DatanodeSpec{
 					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-					RollingUpdate: &DatanodeRollingUpdateSpec{
+					MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{
 						Enabled:   true,
-						Policy:    RollingUpdatePolicyRotate,
+						Policy:    MigrateRegionPolicyRotate,
 						TempGroup: &TempDatanodeGroupSpec{},
 					},
 				},
@@ -181,7 +181,7 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 
 	t.Run("rotate without temp group is allowed (defaulted later)", func(t *testing.T) {
 		cluster := base()
-		cluster.Spec.Datanode.RollingUpdate.TempGroup = nil
+		cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup = nil
 		if err := cluster.Validate(); err != nil {
 			t.Fatalf("expected no error (temp group is defaulted), got %v", err)
 		}
@@ -189,7 +189,7 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 
 	t.Run("rotate without enabling rolling update", func(t *testing.T) {
 		cluster := base()
-		cluster.Spec.Datanode.RollingUpdate.Enabled = false
+		cluster.Spec.Datanode.MigrateRegionBeforeTermination.Enabled = false
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
 		}
@@ -197,23 +197,23 @@ func TestDatanodeRollingUpdatePolicyRotate(t *testing.T) {
 
 	t.Run("scatter without enabling rolling update", func(t *testing.T) {
 		cluster := base()
-		cluster.Spec.Datanode.RollingUpdate.Enabled = false
-		cluster.Spec.Datanode.RollingUpdate.Policy = RollingUpdatePolicyScatter
+		cluster.Spec.Datanode.MigrateRegionBeforeTermination.Enabled = false
+		cluster.Spec.Datanode.MigrateRegionBeforeTermination.Policy = MigrateRegionPolicyScatter
 		if err := cluster.Validate(); err == nil {
 			t.Fatal("expected validation error, got nil")
 		}
 	})
 }
 
-func TestDatanodeRollingUpdateDisableAfterDefault(t *testing.T) {
+func TestDatanodeMigrateRegionDisableAfterDefault(t *testing.T) {
 	cluster := &GreptimeDBCluster{
 		Spec: GreptimeDBClusterSpec{
 			ObjectStorageProvider: &ObjectStorageProviderSpec{
 				S3: &S3Storage{Bucket: "bucket", Region: "region", Root: "/"},
 			},
 			Datanode: &DatanodeSpec{
-				ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &DatanodeRollingUpdateSpec{Enabled: true},
+				ComponentSpec:                  ComponentSpec{Replicas: ptr.To(int32(3))},
+				MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{Enabled: true},
 			},
 		},
 	}
@@ -234,7 +234,7 @@ func TestDatanodeRollingUpdateDisableAfterDefault(t *testing.T) {
 	}
 
 	// A user patches only enabled to false, leaving the defaulted spec intact.
-	roundTripped.Spec.Datanode.RollingUpdate.Enabled = false
+	roundTripped.Spec.Datanode.MigrateRegionBeforeTermination.Enabled = false
 	if err := roundTripped.Validate(); err != nil {
 		t.Fatalf("Validate() after disabling rolling update = %v, want nil", err)
 	}

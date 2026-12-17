@@ -100,6 +100,6 @@ spec:
     logging: {}
     tracing: {}
     template: {}
-    statefulSetRollingUpdate:
+    rollingUpdate:
       maxUnavailable: 1
       partition: 0

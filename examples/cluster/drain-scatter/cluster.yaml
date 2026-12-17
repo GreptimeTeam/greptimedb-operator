@@ -17,7 +17,7 @@ spec:
           - "etcd.etcd-cluster.svc.cluster.local:2379"
   datanode:
     replicas: 3
-    rollingUpdate:
+    migrateRegionBeforeTermination:
       enabled: true
       policy: scatter
   objectStorage:

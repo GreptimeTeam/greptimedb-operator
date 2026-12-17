@@ -20,7 +20,7 @@ spec:
         storeKeyPrefix: "e2e-cluster-drain-scale-down"
   datanode:
     replicas: 3
-    rollingUpdate:
+    migrateRegionBeforeTermination:
       enabled: true
       # The rolling-upgrade policy is unused for scale-down; drain always scatters.
       policy: scatter

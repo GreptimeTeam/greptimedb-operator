@@ -187,25 +187,6 @@ _Appears in:_
 | `procedureId` _string_ | ProcedureID is the ID of the drain procedure submitted to metasrv. |  |  |
 
 
-#### DatanodeRollingUpdateSpec
-
-
-
-DatanodeRollingUpdateSpec configures leader region migration off a datanode
-before it is removed by a scale-down or restarted by a rolling update.
-
-
-
-_Appears in:_
-- [DatanodeSpec](#datanodespec)
-
-| Field | Description | Default | Validation |
-| --- | --- | --- | --- |
-| `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
-| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy defines how leader regions are placed when migrating. Rotate<br />(default) pins regions to the temp datanode group for a rolling upgrade;<br />Scatter submits the drain without a pinned target and lets metasrv decide<br />the destination. Rotate deletes the temp group after draining its leaders,<br />so cleaning up the temp group's follower replicas requires<br />meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
-| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. It is optional and may be omitted; its pod template and file<br />storage default to the formal datanode's and can be overridden per-field. |  |  |
-
-
 #### DatanodeRollingUpgrade
 
 
@@ -221,7 +202,7 @@ _Appears in:_
 | --- | --- | --- | --- |
 | `ordinal` _integer_ | Ordinal is the formal datanode ordinal being processed, counted from<br />replicas-1 down to 0. -1 means the temp group is being drained to the last<br />formal node. |  |  |
 | `phase` _[RollingUpgradePhase](#rollingupgradephase)_ | Phase is the current phase of the rolling upgrade. |  |  |
-| `policy` _[RollingUpdatePolicy](#rollingupdatepolicy)_ | Policy records the rolling update policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
+| `policy` _[MigrateRegionPolicy](#migrateregionpolicy)_ | Policy records the migrate-region policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
 
 
 #### DatanodeSpec
@@ -246,9 +227,9 @@ _Appears in:_
 | `rpcPort` _integer_ | RPCPort is the gRPC port of the datanode. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `httpPort` _integer_ | HTTPPort is the HTTP port of the datanode. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `storage` _[DatanodeStorageSpec](#datanodestoragespec)_ | Storage is the default file storage of the datanode. For example, WAL, cache, index etc. |  |  |
-| `statefulSetRollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | StatefulSetRollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy.<br />NOTE: this field was previously named `rollingUpdate`. The `rollingUpdate`<br />name now refers to the leader-region migration configuration above. Update<br />existing CRs that set `rollingUpdate.partition` or<br />`rollingUpdate.maxUnavailable` to use `statefulSetRollingUpdate` instead. |  |  |
+| `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
-| `rollingUpdate` _[DatanodeRollingUpdateSpec](#datanoderollingupdatespec)_ | RollingUpdate configures leader region migration off the datanode before<br />scale-down or rolling update. |  |  |
+| `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. |  |  |
 
 
 #### DatanodeStatus
@@ -356,7 +337,7 @@ _Appears in:_
 | `tracing` _[TracingSpec](#tracingspec)_ | Tracing defines the tracing configuration for the component. |  |  |
 | `rpcPort` _integer_ | The gRPC port of the flownode. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `httpPort` _integer_ | The HTTP port of the flownode. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
-| `statefulSetRollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | StatefulSetRollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
+| `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the flownode. |  |  |
 
 
@@ -405,7 +386,7 @@ _Appears in:_
 | `internalPort` _integer_ | InternalPort is the internal gRPC port of the frontend. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `service` _[ServiceSpec](#servicespec)_ | Service is the service configuration of the frontend. |  |  |
 | `tls` _[TLSSpec](#tlsspec)_ | TLS is the TLS configuration of the frontend. |  |  |
-| `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategyt. |  |  |
+| `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy. |  |  |
 | `slowQuery` _[SlowQuery](#slowquery)_ | SlowQuery is the slow query configuration. |  |  |
 | `enableObjectStorage` _boolean_ | EnableObjectStorage indicates whether to inject object storage configurations into frontend instances.<br />If true, the object storage configurations from the cluster will be injected into the frontend config.<br />Default to false. |  |  |
 | `auditLog` _[AuditLogSpec](#auditlogspec)_ | AuditLog configures audit logging for the frontend<br />This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions. |  |  |
@@ -842,7 +823,7 @@ _Appears in:_
 | `httpPort` _integer_ | HTTPPort is the HTTP port of the meta. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `backendStorage` _[BackendStorage](#backendstorage)_ | BackendStorage is the specification for the backend storage for meta. |  |  |
 | `enableRegionFailover` _boolean_ | EnableRegionFailover indicates whether to enable region failover. |  |  |
-| `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategyt. |  |  |
+| `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy. |  |  |
 
 
 #### MetaStatus
@@ -861,6 +842,44 @@ _Appears in:_
 | `replicas` _integer_ | Replicas is the number of replicas of the meta. |  |  |
 | `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the meta. |  |  |
 | `maintenanceMode` _boolean_ | MaintenanceMode is the maintenance mode of the meta. |  |  |
+
+
+#### MigrateRegionBeforeTerminationSpec
+
+
+
+MigrateRegionBeforeTerminationSpec configures leader region migration off a
+datanode before it is removed by a scale-down or restarted by a rolling update.
+
+
+
+_Appears in:_
+- [DatanodeSpec](#datanodespec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
+| `policy` _[MigrateRegionPolicy](#migrateregionpolicy)_ | Policy defines how leader regions are placed when migrating. Rotate<br />(default) pins regions to the temp datanode group for a rolling upgrade;<br />Scatter submits the drain without a pinned target and lets metasrv decide<br />the destination. Rotate deletes the temp group after draining its leaders,<br />so cleaning up the temp group's follower replicas requires<br />meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
+| `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. It is optional and may be omitted; its pod template and file<br />storage default to the formal datanode's and can be overridden per-field. |  |  |
+
+
+#### MigrateRegionPolicy
+
+_Underlying type:_ _string_
+
+MigrateRegionPolicy defines how leader regions are placed when migrating
+them off a datanode.
+
+
+
+_Appears in:_
+- [DatanodeRollingUpgrade](#datanoderollingupgrade)
+- [MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)
+
+| Field | Description |
+| --- | --- |
+| `scatter` | MigrateRegionPolicyScatter submits the drain without a pinned target, so<br />metasrv decides where to place the migrated regions.<br /> |
+| `rotate` | MigrateRegionPolicyRotate pins the migrated regions to the temp datanode<br />group so they can be rotated across nodes during a rolling upgrade. This<br />is the default policy.<br /> |
 
 
 #### MonitoringSpec
@@ -1083,25 +1102,6 @@ _Appears in:_
 
 
 
-#### RollingUpdatePolicy
-
-_Underlying type:_ _string_
-
-RollingUpdatePolicy defines how leader regions are placed when migrating
-them off a datanode.
-
-
-
-_Appears in:_
-- [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
-- [DatanodeRollingUpgrade](#datanoderollingupgrade)
-
-| Field | Description |
-| --- | --- |
-| `scatter` | RollingUpdatePolicyScatter submits the drain without a pinned target, so<br />metasrv decides where to place the migrated regions.<br /> |
-| `rotate` | RollingUpdatePolicyRotate pins the migrated regions to the temp datanode<br />group so they can be rotated across nodes during a rolling upgrade. This<br />is the default policy.<br /> |
-
-
 #### RollingUpgradePhase
 
 _Underlying type:_ _string_
@@ -1277,7 +1277,7 @@ Rotate rolling update policy. The group always runs a single replica.
 
 
 _Appears in:_
-- [DatanodeRollingUpdateSpec](#datanoderollingupdatespec)
+- [MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |

@@ -68,7 +68,7 @@ type MetaSpec struct {
 	// +optional
 	EnableRegionFailover *bool `json:"enableRegionFailover,omitempty"`
 
-	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategyt.
+	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy.
 	// +optional
 	RollingUpdate *appsv1.RollingUpdateDeployment `json:"rollingUpdate,omitempty"`
 }
@@ -332,7 +332,7 @@ type FrontendSpec struct {
 	// +optional
 	TLS *TLSSpec `json:"tls,omitempty"`
 
-	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategyt.
+	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy.
 	// +optional
 	RollingUpdate *appsv1.RollingUpdateDeployment `json:"rollingUpdate,omitempty"`
 
@@ -433,24 +433,24 @@ func (in *FrontendSpec) GetAuditLog() *AuditLogSpec {
 	return nil
 }
 
-// RollingUpdatePolicy defines how leader regions are placed when migrating
+// MigrateRegionPolicy defines how leader regions are placed when migrating
 // them off a datanode.
-type RollingUpdatePolicy string
+type MigrateRegionPolicy string
 
 const (
-	// RollingUpdatePolicyScatter submits the drain without a pinned target, so
+	// MigrateRegionPolicyScatter submits the drain without a pinned target, so
 	// metasrv decides where to place the migrated regions.
-	RollingUpdatePolicyScatter RollingUpdatePolicy = "scatter"
+	MigrateRegionPolicyScatter MigrateRegionPolicy = "scatter"
 
-	// RollingUpdatePolicyRotate pins the migrated regions to the temp datanode
+	// MigrateRegionPolicyRotate pins the migrated regions to the temp datanode
 	// group so they can be rotated across nodes during a rolling upgrade. This
 	// is the default policy.
-	RollingUpdatePolicyRotate RollingUpdatePolicy = "rotate"
+	MigrateRegionPolicyRotate MigrateRegionPolicy = "rotate"
 )
 
-// DatanodeRollingUpdateSpec configures leader region migration off a datanode
-// before it is removed by a scale-down or restarted by a rolling update.
-type DatanodeRollingUpdateSpec struct {
+// MigrateRegionBeforeTerminationSpec configures leader region migration off a
+// datanode before it is removed by a scale-down or restarted by a rolling update.
+type MigrateRegionBeforeTerminationSpec struct {
 	// Enabled indicates whether to migrate leader regions off a datanode before
 	// it is removed by a scale-down or before its pod is restarted by a rolling
 	// update. It requires GreptimeDB >= v1.4.0 and is disabled by default.
@@ -465,7 +465,7 @@ type DatanodeRollingUpdateSpec struct {
 	// meta.enableRegionFailover.
 	// +kubebuilder:validation:Enum=scatter;rotate
 	// +optional
-	Policy RollingUpdatePolicy `json:"policy,omitempty"`
+	Policy MigrateRegionPolicy `json:"policy,omitempty"`
 
 	// TempGroup configures the temporary datanode group used by the Rotate policy.
 	// The operator creates and manages the temp group automatically and there is
@@ -513,24 +513,19 @@ type DatanodeSpec struct {
 	// +optional
 	Storage *DatanodeStorageSpec `json:"storage,omitempty"`
 
-	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
+	// RollingUpdate is the StatefulSet rolling update configuration.
 	// We always use the `RollingUpdate` strategy.
-	//
-	// NOTE: this field was previously named `rollingUpdate`. The `rollingUpdate`
-	// name now refers to the leader-region migration configuration above. Update
-	// existing CRs that set `rollingUpdate.partition` or
-	// `rollingUpdate.maxUnavailable` to use `statefulSetRollingUpdate` instead.
 	// +optional
-	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
+	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
 
 	// StartNodeID is the start node id of the datanode.
 	// +optional
 	StartNodeID *int32 `json:"startNodeID,omitempty"`
 
-	// RollingUpdate configures leader region migration off the datanode before
-	// scale-down or rolling update.
+	// MigrateRegionBeforeTermination configures leader region migration off the
+	// datanode before scale-down or rolling update.
 	// +optional
-	RollingUpdate *DatanodeRollingUpdateSpec `json:"rollingUpdate,omitempty"`
+	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
 }
 
 var _ RoleSpec = &DatanodeSpec{}
@@ -596,19 +591,19 @@ func (in *DatanodeSpec) GetStartNodeID() *int32 {
 	return nil
 }
 
-// IsEnableRollingUpdate returns whether to migrate leader regions off the
+// IsMigrateRegionEnabled returns whether to migrate leader regions off the
 // datanode before scale-down or rolling update.
-func (in *DatanodeSpec) IsEnableRollingUpdate() bool {
-	return in != nil && in.RollingUpdate != nil && in.RollingUpdate.Enabled
+func (in *DatanodeSpec) IsMigrateRegionEnabled() bool {
+	return in != nil && in.MigrateRegionBeforeTermination != nil && in.MigrateRegionBeforeTermination.Enabled
 }
 
-// GetRollingUpdatePolicy returns the rolling update policy of the datanode.
-// It defaults to RollingUpdatePolicyRotate.
-func (in *DatanodeSpec) GetRollingUpdatePolicy() RollingUpdatePolicy {
-	if in != nil && in.RollingUpdate != nil && in.RollingUpdate.Policy != "" {
-		return in.RollingUpdate.Policy
+// GetMigrateRegionPolicy returns the migrate-region policy of the datanode.
+// It defaults to MigrateRegionPolicyRotate.
+func (in *DatanodeSpec) GetMigrateRegionPolicy() MigrateRegionPolicy {
+	if in != nil && in.MigrateRegionBeforeTermination != nil && in.MigrateRegionBeforeTermination.Policy != "" {
+		return in.MigrateRegionBeforeTermination.Policy
 	}
-	return RollingUpdatePolicyRotate
+	return MigrateRegionPolicyRotate
 }
 
 // FlownodeSpec is the specification for flownode component.
@@ -627,10 +622,10 @@ type FlownodeSpec struct {
 	// +optional
 	HTTPPort int32 `json:"httpPort,omitempty"`
 
-	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
+	// RollingUpdate is the StatefulSet rolling update configuration.
 	// We always use the `RollingUpdate` strategy.
 	// +optional
-	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
+	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
 
 	// StartNodeID is the start node id of the flownode.
 	// +optional
@@ -1177,12 +1172,12 @@ type DatanodeRollingUpgrade struct {
 	// +optional
 	Phase RollingUpgradePhase `json:"phase,omitempty"`
 
-	// Policy records the rolling update policy that started this rollout, so an
+	// Policy records the migrate-region policy that started this rollout, so an
 	// in-flight rollout keeps its original strategy even if the default policy
 	// changes across operator upgrades. It is empty for rollouts started before
 	// this field existed; those used the previous Scatter default.
 	// +optional
-	Policy RollingUpdatePolicy `json:"policy,omitempty"`
+	Policy MigrateRegionPolicy `json:"policy,omitempty"`
 }
 
 // DatanodeStatus is the status of datanode node.

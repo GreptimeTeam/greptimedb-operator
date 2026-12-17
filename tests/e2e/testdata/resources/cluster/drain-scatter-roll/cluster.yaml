@@ -20,7 +20,7 @@ spec:
         storeKeyPrefix: "e2e-cluster-drain-scatter-roll"
   datanode:
     replicas: 3
-    rollingUpdate:
+    migrateRegionBeforeTermination:
       enabled: true
       policy: scatter
     storage:
