@@ -43,6 +43,7 @@ type Options struct {
 	AdmissionWebhookCertDir string
 	EnableProfiling         bool
 	ProfilingAddress        string
+	WatchNamespaces         []string
 }
 
 func NewDefaultOptions() *Options {
@@ -72,4 +73,5 @@ func (o *Options) AddFlags(fs *pflag.FlagSet) {
 	fs.StringVar(&o.AdmissionWebhookCertDir, "admission-webhook-cert-dir", o.AdmissionWebhookCertDir, "The directory that contains the server key and certificate.")
 	fs.BoolVar(&o.EnableProfiling, "enable-profiling", o.EnableProfiling, "Enable pprof performance profiling (exposes /debug/pprof endpoints).")
 	fs.StringVar(&o.ProfilingAddress, "profiling-address", o.ProfilingAddress, "The address that pprof profiling HTTP server binds to (e.g., for accessing /debug/pprof).")
+	fs.StringSliceVar(&o.WatchNamespaces, "watch-namespaces", o.WatchNamespaces, "Limit the resources reconciled to specific namespaces; specify multiple times or as a comma-separated list (default: watch all namespaces).")
 }

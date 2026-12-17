@@ -16,9 +16,11 @@ package app
 
 import (
 	"flag"
+	"fmt"
 	"net/http"
 	"net/http/pprof"
 	"os"
+	"strings"
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	"github.com/spf13/cobra"
@@ -31,6 +33,7 @@ import (
 	"k8s.io/klog/v2/textlogger"
 	podmetricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -72,6 +75,45 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// buildCacheOptions returns cache options that restrict the manager cache to the
+// given namespaces. An empty list means watch all namespaces, preserving the
+// previous cluster-scoped behavior.
+func buildCacheOptions(namespaces []string) cache.Options {
+	if len(namespaces) == 0 {
+		return cache.Options{}
+	}
+
+	defaultNamespaces := make(map[string]cache.Config, len(namespaces))
+	for _, ns := range namespaces {
+		if ns == "" {
+			continue
+		}
+		defaultNamespaces[ns] = cache.Config{}
+	}
+	return cache.Options{DefaultNamespaces: defaultNamespaces}
+}
+
+// normalizeWatchNamespaces trims whitespace and drops empty entries from the
+// --watch-namespaces values. When the flag was explicitly supplied, an empty
+// result is an error instead of silently falling back to watching all
+// namespaces, which would make a tenant-scoped operator reconcile other
+// tenants' resources.
+func normalizeWatchNamespaces(namespaces []string, supplied bool) ([]string, error) {
+	result := make([]string, 0, len(namespaces))
+	for _, ns := range namespaces {
+		if ns = strings.TrimSpace(ns); ns != "" {
+			result = append(result, ns)
+		}
+	}
+	if len(result) == 0 {
+		if supplied {
+			return nil, fmt.Errorf("--watch-namespaces was set but contains no non-empty namespace")
+		}
+		return nil, nil
+	}
+	return result, nil
+}
+
 func NewOperatorCommand() *cobra.Command {
 	o := options.NewDefaultOptions()
 
@@ -83,6 +125,12 @@ func NewOperatorCommand() *cobra.Command {
 			setupLog := ctrl.Log.WithName("setup")
 			cfg := ctrl.GetConfigOrDie()
 
+			watchNamespaces, err := normalizeWatchNamespaces(o.WatchNamespaces, cmd.Flags().Changed("watch-namespaces"))
+			if err != nil {
+				setupLog.Error(err, "invalid --watch-namespaces")
+				os.Exit(1)
+			}
+
 			mgr, err := ctrl.NewManager(cfg, ctrl.Options{
 				Scheme:                 scheme,
 				HealthProbeBindAddress: o.HealthProbeAddr,
@@ -91,6 +139,7 @@ func NewOperatorCommand() *cobra.Command {
 				RenewDeadline:          &o.RenewDeadline,
 				RetryPeriod:            &o.RetryPeriod,
 				LeaderElectionID:       leaderElectionID,
+				Cache:                  buildCacheOptions(watchNamespaces),
 				Metrics: metricsserver.Options{
 					BindAddress: o.MetricsAddr,
 				},
