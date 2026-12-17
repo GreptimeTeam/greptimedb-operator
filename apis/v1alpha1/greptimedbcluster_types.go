@@ -1139,26 +1139,26 @@ type DatanodeDrainStatus struct {
 	Status string `json:"status,omitempty"`
 }
 
-// RollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
-type RollingUpgradePhase string
+// DatanodeRollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
+type DatanodeRollingUpgradePhase string
 
 const (
-	// RollingUpgradePhasePrepareTemp means the operator is waiting for the
+	// DatanodeRollingUpgradePhasePrepareTemp means the operator is waiting for the
 	// auto-generated temp datanode group to become ready before starting the
 	// first drain.
-	RollingUpgradePhasePrepareTemp RollingUpgradePhase = "PrepareTemp"
+	DatanodeRollingUpgradePhasePrepareTemp DatanodeRollingUpgradePhase = "PrepareTemp"
 
-	// RollingUpgradePhaseDrain means the current datanode's leader regions are
+	// DatanodeRollingUpgradePhaseDrain means the current datanode's leader regions are
 	// being migrated to the next node.
-	RollingUpgradePhaseDrain RollingUpgradePhase = "Drain"
+	DatanodeRollingUpgradePhaseDrain DatanodeRollingUpgradePhase = "Drain"
 
-	// RollingUpgradePhaseUpgrade means the current datanode has been drained and
+	// DatanodeRollingUpgradePhaseUpgrade means the current datanode has been drained and
 	// is being restarted with the new version.
-	RollingUpgradePhaseUpgrade RollingUpgradePhase = "Upgrade"
+	DatanodeRollingUpgradePhaseUpgrade DatanodeRollingUpgradePhase = "Upgrade"
 
-	// RollingUpgradePhaseCleanup means the temp group has been drained and its
+	// DatanodeRollingUpgradePhaseCleanup means the temp group has been drained and its
 	// resources are being deleted.
-	RollingUpgradePhaseCleanup RollingUpgradePhase = "Cleanup"
+	DatanodeRollingUpgradePhaseCleanup DatanodeRollingUpgradePhase = "Cleanup"
 )
 
 // DatanodeRollingUpgrade tracks the progress of a Rotate-policy rolling upgrade.
@@ -1170,7 +1170,7 @@ type DatanodeRollingUpgrade struct {
 
 	// Phase is the current phase of the rolling upgrade.
 	// +optional
-	Phase RollingUpgradePhase `json:"phase,omitempty"`
+	Phase DatanodeRollingUpgradePhase `json:"phase,omitempty"`
 
 	// Policy records the migrate-region policy that started this rollout, so an
 	// in-flight rollout keeps its original strategy even if the default policy

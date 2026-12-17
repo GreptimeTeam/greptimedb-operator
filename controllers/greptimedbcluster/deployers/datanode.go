@@ -731,7 +731,7 @@ func migrateRegionPolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeRolli
 		return v1alpha1.MigrateRegionPolicyScatter
 	}
 	// Empty policy: the rollout predates DatanodeRollingUpgrade.Policy.
-	if ru.Phase == v1alpha1.RollingUpgradePhasePrepareTemp || ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
+	if ru.Phase == v1alpha1.DatanodeRollingUpgradePhasePrepareTemp || ru.Phase == v1alpha1.DatanodeRollingUpgradePhaseCleanup {
 		return v1alpha1.MigrateRegionPolicyRotate
 	}
 	if spec.MigrateRegionBeforeTermination != nil && spec.MigrateRegionBeforeTermination.Policy == v1alpha1.MigrateRegionPolicyRotate {
@@ -757,7 +757,7 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 	if ru == nil {
 		ru = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: replicas - 1,
-			Phase:   v1alpha1.RollingUpgradePhaseDrain,
+			Phase:   v1alpha1.DatanodeRollingUpgradePhaseDrain,
 			Policy:  v1alpha1.MigrateRegionPolicyScatter,
 		}
 		cluster.Status.Datanode.RollingUpgrade = ru
@@ -775,9 +775,9 @@ func (d *DatanodeDeployer) ensureScatterRollingUpgradeDrain(ctx context.Context,
 	}
 
 	switch ru.Phase {
-	case v1alpha1.RollingUpgradePhaseDrain:
+	case v1alpha1.DatanodeRollingUpgradePhaseDrain:
 		return d.scatterDrainFormalNode(ctx, cluster, groupID, startNodeID)
-	case v1alpha1.RollingUpgradePhaseUpgrade:
+	case v1alpha1.DatanodeRollingUpgradePhaseUpgrade:
 		return d.scatterUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID)
 	}
 	return nil
@@ -817,7 +817,7 @@ func (d *DatanodeDeployer) scatterDrainFormalNode(ctx context.Context, cluster *
 
 	// Drained: the builder lowers the partition from the rotation state so the
 	// current pod is restarted.
-	ru.Phase = v1alpha1.RollingUpgradePhaseUpgrade
+	ru.Phase = v1alpha1.DatanodeRollingUpgradePhaseUpgrade
 	return d.persistRollingUpgrade(ctx, cluster, nil)
 }
 
@@ -845,7 +845,7 @@ func (d *DatanodeDeployer) scatterUpgradeFormalNode(ctx context.Context, cluster
 	} else {
 		ru.Ordinal--
 	}
-	ru.Phase = v1alpha1.RollingUpgradePhaseDrain
+	ru.Phase = v1alpha1.DatanodeRollingUpgradePhaseDrain
 	return d.persistRollingUpgrade(ctx, cluster, nil)
 }
 
@@ -864,7 +864,7 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 	if ru == nil {
 		ru = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: replicas - 1,
-			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+			Phase:   v1alpha1.DatanodeRollingUpgradePhasePrepareTemp,
 			Policy:  v1alpha1.MigrateRegionPolicyRotate,
 		}
 		cluster.Status.Datanode.RollingUpgrade = ru
@@ -878,11 +878,11 @@ func (d *DatanodeDeployer) ensureRotateRollingUpgrade(ctx context.Context, clust
 	}
 
 	switch ru.Phase {
-	case v1alpha1.RollingUpgradePhasePrepareTemp:
+	case v1alpha1.DatanodeRollingUpgradePhasePrepareTemp:
 		return d.prepareTempGroup(ctx, cluster, groupID, startNodeID, replicas)
-	case v1alpha1.RollingUpgradePhaseDrain:
+	case v1alpha1.DatanodeRollingUpgradePhaseDrain:
 		return d.rotateDrainFormalNode(ctx, cluster, groupID, startNodeID, replicas)
-	case v1alpha1.RollingUpgradePhaseUpgrade:
+	case v1alpha1.DatanodeRollingUpgradePhaseUpgrade:
 		return d.rotateUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
 	}
 	return nil
@@ -915,7 +915,7 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 		return err
 	}
 
-	ru.Phase = v1alpha1.RollingUpgradePhaseDrain
+	ru.Phase = v1alpha1.DatanodeRollingUpgradePhaseDrain
 	return d.rotateDrainFormalNode(ctx, cluster, groupID, startNodeID, replicas)
 }
 
@@ -959,7 +959,7 @@ func (d *DatanodeDeployer) rotateDrainFormalNode(ctx context.Context, cluster *v
 
 	// Drained: the builder lowers the partition from the rotation state so the
 	// current pod is restarted.
-	ru.Phase = v1alpha1.RollingUpgradePhaseUpgrade
+	ru.Phase = v1alpha1.DatanodeRollingUpgradePhaseUpgrade
 	return d.persistRollingUpgrade(ctx, cluster, nil)
 }
 
@@ -987,7 +987,7 @@ func (d *DatanodeDeployer) rotateUpgradeFormalNode(ctx context.Context, cluster 
 	} else {
 		ru.Ordinal--
 	}
-	ru.Phase = v1alpha1.RollingUpgradePhaseDrain
+	ru.Phase = v1alpha1.DatanodeRollingUpgradePhaseDrain
 	return d.persistRollingUpgrade(ctx, cluster, nil)
 }
 
@@ -1031,7 +1031,7 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 	// RollingUpgrade non-nil until deleteTempGroup succeeds, so a transient
 	// deletion failure is retried on the next reconcile.
 	ru := cluster.Status.Datanode.RollingUpgrade
-	ru.Phase = v1alpha1.RollingUpgradePhaseCleanup
+	ru.Phase = v1alpha1.DatanodeRollingUpgradePhaseCleanup
 	return d.persistRollingUpgrade(ctx, cluster, nil)
 }
 
@@ -1041,7 +1041,7 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 // are retried.
 func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
 	ru := cluster.Status.Datanode.RollingUpgrade
-	if ru != nil && ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
+	if ru != nil && ru.Phase == v1alpha1.DatanodeRollingUpgradePhaseCleanup {
 		if err := d.deleteTempGroup(ctx, cluster); err != nil {
 			return err
 		}
@@ -1146,7 +1146,7 @@ func rollingUpgradePartition(cluster *v1alpha1.GreptimeDBCluster) *int32 {
 		// The temp group phase: the formal StatefulSet is fully upgraded.
 		return ptr.To(int32(0))
 	}
-	if ru.Phase == v1alpha1.RollingUpgradePhasePrepareTemp || ru.Phase == v1alpha1.RollingUpgradePhaseDrain {
+	if ru.Phase == v1alpha1.DatanodeRollingUpgradePhasePrepareTemp || ru.Phase == v1alpha1.DatanodeRollingUpgradePhaseDrain {
 		return ptr.To(ru.Ordinal + 1)
 	}
 	return ptr.To(ru.Ordinal)
@@ -1298,7 +1298,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 		return nil
 	}
 	ru := cluster.Status.Datanode.RollingUpgrade
-	if ru == nil || ru.Phase == v1alpha1.RollingUpgradePhaseCleanup {
+	if ru == nil || ru.Phase == v1alpha1.DatanodeRollingUpgradePhaseCleanup {
 		return nil
 	}
 	// Use the same policy decision as the drain dispatch so the temp group stays

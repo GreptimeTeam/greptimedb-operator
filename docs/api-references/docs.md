@@ -201,8 +201,27 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `ordinal` _integer_ | Ordinal is the formal datanode ordinal being processed, counted from<br />replicas-1 down to 0. -1 means the temp group is being drained to the last<br />formal node. |  |  |
-| `phase` _[RollingUpgradePhase](#rollingupgradephase)_ | Phase is the current phase of the rolling upgrade. |  |  |
+| `phase` _[DatanodeRollingUpgradePhase](#datanoderollingupgradephase)_ | Phase is the current phase of the rolling upgrade. |  |  |
 | `policy` _[MigrateRegionPolicy](#migrateregionpolicy)_ | Policy records the migrate-region policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
+
+
+#### DatanodeRollingUpgradePhase
+
+_Underlying type:_ _string_
+
+DatanodeRollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
+
+
+
+_Appears in:_
+- [DatanodeRollingUpgrade](#datanoderollingupgrade)
+
+| Field | Description |
+| --- | --- |
+| `PrepareTemp` | DatanodeRollingUpgradePhasePrepareTemp means the operator is waiting for the<br />auto-generated temp datanode group to become ready before starting the<br />first drain.<br /> |
+| `Drain` | DatanodeRollingUpgradePhaseDrain means the current datanode's leader regions are<br />being migrated to the next node.<br /> |
+| `Upgrade` | DatanodeRollingUpgradePhaseUpgrade means the current datanode has been drained and<br />is being restarted with the new version.<br /> |
+| `Cleanup` | DatanodeRollingUpgradePhaseCleanup means the temp group has been drained and its<br />resources are being deleted.<br /> |
 
 
 #### DatanodeSpec
@@ -1100,25 +1119,6 @@ _Appears in:_
 
 
 
-
-
-#### RollingUpgradePhase
-
-_Underlying type:_ _string_
-
-RollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
-
-
-
-_Appears in:_
-- [DatanodeRollingUpgrade](#datanoderollingupgrade)
-
-| Field | Description |
-| --- | --- |
-| `PrepareTemp` | RollingUpgradePhasePrepareTemp means the operator is waiting for the<br />auto-generated temp datanode group to become ready before starting the<br />first drain.<br /> |
-| `Drain` | RollingUpgradePhaseDrain means the current datanode's leader regions are<br />being migrated to the next node.<br /> |
-| `Upgrade` | RollingUpgradePhaseUpgrade means the current datanode has been drained and<br />is being restarted with the new version.<br /> |
-| `Cleanup` | RollingUpgradePhaseCleanup means the temp group has been drained and its<br />resources are being deleted.<br /> |
 
 
 #### S3Storage

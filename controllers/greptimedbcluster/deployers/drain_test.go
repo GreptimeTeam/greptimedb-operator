@@ -168,7 +168,7 @@ func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
 	}
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhaseUpgrade,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseUpgrade,
 		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
@@ -243,7 +243,7 @@ func TestAutoTempGroupSpec(t *testing.T) {
 	}
 	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhasePrepareTemp,
 		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
@@ -296,14 +296,14 @@ func TestRollingUpgradePolicyPreservesInFlightStrategy(t *testing.T) {
 	})
 
 	t.Run("in-flight rotate rollout stays rotate", func(t *testing.T) {
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain, Policy: v1alpha1.MigrateRegionPolicyRotate}
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain, Policy: v1alpha1.MigrateRegionPolicyRotate}
 		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyRotate {
 			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
 	})
 
 	t.Run("in-flight scatter rollout stays scatter", func(t *testing.T) {
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain, Policy: v1alpha1.MigrateRegionPolicyScatter}
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain, Policy: v1alpha1.MigrateRegionPolicyScatter}
 		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyScatter {
 			t.Fatalf("migrateRegionPolicy() = %q, want scatter", got)
 		}
@@ -312,7 +312,7 @@ func TestRollingUpgradePolicyPreservesInFlightStrategy(t *testing.T) {
 	t.Run("legacy rollout with empty policy is scatter", func(t *testing.T) {
 		// Started before DatanodeRollingUpgrade.Policy existed under the old
 		// Scatter default, with no explicit rotate spec policy.
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain}
 		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyScatter {
 			t.Fatalf("migrateRegionPolicy() = %q, want scatter", got)
 		}
@@ -321,14 +321,14 @@ func TestRollingUpgradePolicyPreservesInFlightStrategy(t *testing.T) {
 	t.Run("legacy explicit rotate with rotate-only phase stays rotate", func(t *testing.T) {
 		// The previous operator supported explicit rotate but wrote no status
 		// policy; PrepareTemp is a rotate-only phase.
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhasePrepareTemp}
 		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyRotate {
 			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
 	})
 
 	t.Run("legacy explicit rotate with drain phase honors rotate spec", func(t *testing.T) {
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}
+		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain}
 		if got := migrateRegionPolicy(spec(v1alpha1.MigrateRegionPolicyRotate), ru); got != v1alpha1.MigrateRegionPolicyRotate {
 			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
@@ -352,7 +352,7 @@ func TestAutoTempGroupSpecLegacyScatterRollout(t *testing.T) {
 	}
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseDrain,
 	}
 
 	if got := autoTempGroupSpec(cluster); got != nil {
@@ -378,7 +378,7 @@ func TestAutoTempGroupSpecActiveRotationKeepsTempGroup(t *testing.T) {
 	}
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseDrain,
 		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
@@ -417,7 +417,7 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 	}
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhasePrepareTemp,
 		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
@@ -467,7 +467,7 @@ func TestAutoTempGroupSpecStorageOverride(t *testing.T) {
 	}
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhasePrepareTemp,
 		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
@@ -510,7 +510,7 @@ func TestAutoTempGroupSpecStoragePointerOverride(t *testing.T) {
 		}
 		cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 			Ordinal: 2,
-			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
+			Phase:   v1alpha1.DatanodeRollingUpgradePhasePrepareTemp,
 			Policy:  v1alpha1.MigrateRegionPolicyRotate,
 		}
 		return cluster
@@ -705,12 +705,12 @@ func TestRollingUpgradePartition(t *testing.T) {
 		want *int32
 	}{
 		{name: "no rotation", ru: nil, want: nil},
-		{name: "prepare temp ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}, want: ptr.To(int32(3))},
-		{name: "drain highest ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(3))},
-		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseUpgrade}, want: ptr.To(int32(2))},
-		{name: "drain ordinal 0", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 0, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(1))},
-		{name: "temp phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(0))},
-		{name: "cleanup phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseCleanup}, want: ptr.To(int32(0))},
+		{name: "prepare temp ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhasePrepareTemp}, want: ptr.To(int32(3))},
+		{name: "drain highest ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain}, want: ptr.To(int32(3))},
+		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhaseUpgrade}, want: ptr.To(int32(2))},
+		{name: "drain ordinal 0", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 0, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain}, want: ptr.To(int32(1))},
+		{name: "temp phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.DatanodeRollingUpgradePhaseDrain}, want: ptr.To(int32(0))},
+		{name: "cleanup phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.DatanodeRollingUpgradePhaseCleanup}, want: ptr.To(int32(0))},
 	}
 
 	for _, tt := range tests {
@@ -751,7 +751,7 @@ func TestDatanodeSpecGroups(t *testing.T) {
 		Policy:    v1alpha1.MigrateRegionPolicyRotate,
 		TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 	}
-	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp, Policy: v1alpha1.MigrateRegionPolicyRotate}
+	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.DatanodeRollingUpgradePhasePrepareTemp, Policy: v1alpha1.MigrateRegionPolicyRotate}
 
 	groups = datanodeSpecGroups(withRotate)
 	if len(groups) != 2 {
@@ -858,7 +858,7 @@ func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
 	// A rotation actually started, so the temp group was created.
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 0,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseDrain,
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{
@@ -907,7 +907,7 @@ func TestAutoTempGroupSpecNilDuringCleanup(t *testing.T) {
 	// deleteTempGroup cannot be undone by a recreated StatefulSet.
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: -1,
-		Phase:   v1alpha1.RollingUpgradePhaseCleanup,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseCleanup,
 	}
 	if got := autoTempGroupSpec(cluster); got != nil {
 		t.Fatalf("autoTempGroupSpec() during Cleanup = %v, want nil", got)
@@ -916,7 +916,7 @@ func TestAutoTempGroupSpecNilDuringCleanup(t *testing.T) {
 	// Temp drain phase: the temp group must still be generated.
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: -1,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseDrain,
 		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 	if got := autoTempGroupSpec(cluster); got == nil {
@@ -994,7 +994,7 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	// recorded in status.
 	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
 		Ordinal: 0,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeRollingUpgradePhaseDrain,
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{
