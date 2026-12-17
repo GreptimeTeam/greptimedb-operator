@@ -349,6 +349,10 @@ func (c *LoggingConfig) levelWithFilters(level string, filters []string) string 
 	return level
 }
 
+// otlpExportProtocol is the fixed OTLP tracing export protocol. The operator
+// always exports traces over HTTP.
+const otlpExportProtocol = "http"
+
 // TracingConfig is the configuration for the tracing.
 type TracingConfig struct {
 	// Enable OTLP tracing.
@@ -363,7 +367,7 @@ type TracingConfig struct {
 	// The OTLP headers, only valid when using OTLP HTTP protocol.
 	Headers *map[string]string `tomlmapping:"logging.otlp_headers"`
 
-	// The OTLP tracing export protocol. Can be `grpc`/`http`.
+	// The OTLP tracing export protocol. The operator always uses HTTP.
 	ExportProtocol *string `tomlmapping:"logging.otlp_export_protocol"`
 }
 
@@ -385,9 +389,8 @@ func (c *TracingConfig) ConfigureTracing(spec *v1alpha1.TracingSpec) {
 		if len(spec.Headers) > 0 {
 			c.Headers = &spec.Headers
 		}
-		if len(spec.ExportProtocol) > 0 {
-			c.ExportProtocol = ptr.To(spec.ExportProtocol)
-		}
+		// The operator always exports traces over HTTP.
+		c.ExportProtocol = ptr.To(otlpExportProtocol)
 	}
 }
 

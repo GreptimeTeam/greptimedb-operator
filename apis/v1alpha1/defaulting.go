@@ -215,9 +215,9 @@ func (in *GreptimeDBCluster) defaultSpec() *GreptimeDBClusterSpec {
 		}
 		defaultSpec.Tracing = &TracingSpec{
 			Headers: map[string]string{
-				"x-greptime-hint-ttl": ttl,
+				HintTTLHeader:           ttl,
+				TracePipelineNameHeader: DefaultTracePipelineName,
 			},
-			ExportProtocol: DefaultOTLPExportProtocol,
 		}
 	}
 

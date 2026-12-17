@@ -37,7 +37,7 @@ spec:
   tracing:
     headers:
       x-greptime-hint-ttl: 30d
-    exportProtocol: http
+      x-greptime-pipeline-name: greptime_trace_v2
   objectStorage:
     s3:
       bucket: greptimedb
