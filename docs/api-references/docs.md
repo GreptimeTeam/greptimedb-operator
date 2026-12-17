@@ -187,11 +187,12 @@ _Appears in:_
 | `procedureId` _string_ | ProcedureID is the ID of the drain procedure submitted to metasrv. |  |  |
 
 
-#### DatanodeRollingUpgrade
+#### DatanodeMigrateRegion
 
 
 
-DatanodeRollingUpgrade tracks the progress of a Rotate-policy rolling upgrade.
+DatanodeMigrateRegion tracks the progress of a Rotate-policy region migration
+during a rolling upgrade.
 
 
 
@@ -201,27 +202,27 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `ordinal` _integer_ | Ordinal is the formal datanode ordinal being processed, counted from<br />replicas-1 down to 0. -1 means the temp group is being drained to the last<br />formal node. |  |  |
-| `phase` _[DatanodeRollingUpgradePhase](#datanoderollingupgradephase)_ | Phase is the current phase of the rolling upgrade. |  |  |
+| `phase` _[DatanodeMigrateRegionPhase](#datanodemigrateregionphase)_ | Phase is the current phase of the region migration. |  |  |
 | `policy` _[MigrateRegionPolicy](#migrateregionpolicy)_ | Policy records the migrate-region policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
 
 
-#### DatanodeRollingUpgradePhase
+#### DatanodeMigrateRegionPhase
 
 _Underlying type:_ _string_
 
-DatanodeRollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
+DatanodeMigrateRegionPhase is the phase of a Rotate-policy region migration.
 
 
 
 _Appears in:_
-- [DatanodeRollingUpgrade](#datanoderollingupgrade)
+- [DatanodeMigrateRegion](#datanodemigrateregion)
 
 | Field | Description |
 | --- | --- |
-| `PrepareTemp` | DatanodeRollingUpgradePhasePrepareTemp means the operator is waiting for the<br />auto-generated temp datanode group to become ready before starting the<br />first drain.<br /> |
-| `Drain` | DatanodeRollingUpgradePhaseDrain means the current datanode's leader regions are<br />being migrated to the next node.<br /> |
-| `Upgrade` | DatanodeRollingUpgradePhaseUpgrade means the current datanode has been drained and<br />is being restarted with the new version.<br /> |
-| `Cleanup` | DatanodeRollingUpgradePhaseCleanup means the temp group has been drained and its<br />resources are being deleted.<br /> |
+| `PrepareTemp` | DatanodeMigrateRegionPhasePrepareTemp means the operator is waiting for the<br />auto-generated temp datanode group to become ready before starting the<br />first drain.<br /> |
+| `Drain` | DatanodeMigrateRegionPhaseDrain means the current datanode's leader regions are<br />being migrated to the next node.<br /> |
+| `Upgrade` | DatanodeMigrateRegionPhaseUpgrade means the current datanode has been drained and<br />is being restarted with the new version.<br /> |
+| `Cleanup` | DatanodeMigrateRegionPhaseCleanup means the temp group has been drained and its<br />resources are being deleted.<br /> |
 
 
 #### DatanodeSpec
@@ -269,7 +270,7 @@ _Appears in:_
 | `draining` _[DatanodeDrainStatus](#datanodedrainstatus) array_ | Draining lists the datanodes that are currently being drained, plus any<br />nodes whose drain already completed during the current scale-down. The<br />completed entries (status Done) are kept so a multi-node scale-down does<br />not resubmit a drain for a node it has already drained; they are cleared<br />once the operation finishes. |  |  |
 | `drainFailures` _integer_ | DrainFailures counts consecutive drain failures for the current drain<br />operation. It drives the retry backoff and is persisted so the backoff<br />survives an operator restart. It resets to zero once a node drains. |  |  |
 | `drainRetryAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#time-v1-meta)_ | DrainRetryAt is the earliest time the next drain submission is allowed.<br />It is persisted so the backoff deadline survives an operator restart and<br />holds even when a status write immediately re-enqueues the cluster. |  |  |
-| `rollingUpgrade` _[DatanodeRollingUpgrade](#datanoderollingupgrade)_ | RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
+| `migrateRegion` _[DatanodeMigrateRegion](#datanodemigrateregion)_ | MigrateRegion is the progress of a Rotate-policy region migration. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
 
 
 #### DatanodeStorageSpec
@@ -892,7 +893,7 @@ them off a datanode.
 
 
 _Appears in:_
-- [DatanodeRollingUpgrade](#datanoderollingupgrade)
+- [DatanodeMigrateRegion](#datanodemigrateregion)
 - [MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)
 
 | Field | Description |

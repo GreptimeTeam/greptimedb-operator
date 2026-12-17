@@ -59,8 +59,8 @@ names or labels — a mismatch between the generated name and the label breaks
 
 The datanode drain flow (scatter / rotate) migrates leader regions off exactly
 one node before restarting that pod, so metasrv always has a schedulable
-target. `status.datanode.rollingUpgrade` and `status.datanode.draining` are the
-persisted progress: the rolling-upgrade phase and per-node drain procedure IDs
+target. `status.datanode.migrateRegion` and `status.datanode.draining` are the
+persisted progress: the region-migration phase and per-node drain procedure IDs
 are the keys that make a reconcile idempotent. Changing how those keys are
 computed (e.g. re-bucketing the rotate temp-group stages) silently re-triggers
 work on upgrade — keep the keys stable or migrate them explicitly.

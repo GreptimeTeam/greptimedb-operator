@@ -36213,13 +36213,7 @@ spec:
                       - nodeId
                       type: object
                     type: array
-                  readyReplicas:
-                    format: int32
-                    type: integer
-                  replicas:
-                    format: int32
-                    type: integer
-                  rollingUpgrade:
+                  migrateRegion:
                     properties:
                       ordinal:
                         format: int32
@@ -36231,6 +36225,12 @@ spec:
                     required:
                     - ordinal
                     type: object
+                  readyReplicas:
+                    format: int32
+                    type: integer
+                  replicas:
+                    format: int32
+                    type: integer
                 required:
                 - readyReplicas
                 - replicas

@@ -1139,38 +1139,39 @@ type DatanodeDrainStatus struct {
 	Status string `json:"status,omitempty"`
 }
 
-// DatanodeRollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
-type DatanodeRollingUpgradePhase string
+// DatanodeMigrateRegionPhase is the phase of a Rotate-policy region migration.
+type DatanodeMigrateRegionPhase string
 
 const (
-	// DatanodeRollingUpgradePhasePrepareTemp means the operator is waiting for the
+	// DatanodeMigrateRegionPhasePrepareTemp means the operator is waiting for the
 	// auto-generated temp datanode group to become ready before starting the
 	// first drain.
-	DatanodeRollingUpgradePhasePrepareTemp DatanodeRollingUpgradePhase = "PrepareTemp"
+	DatanodeMigrateRegionPhasePrepareTemp DatanodeMigrateRegionPhase = "PrepareTemp"
 
-	// DatanodeRollingUpgradePhaseDrain means the current datanode's leader regions are
+	// DatanodeMigrateRegionPhaseDrain means the current datanode's leader regions are
 	// being migrated to the next node.
-	DatanodeRollingUpgradePhaseDrain DatanodeRollingUpgradePhase = "Drain"
+	DatanodeMigrateRegionPhaseDrain DatanodeMigrateRegionPhase = "Drain"
 
-	// DatanodeRollingUpgradePhaseUpgrade means the current datanode has been drained and
+	// DatanodeMigrateRegionPhaseUpgrade means the current datanode has been drained and
 	// is being restarted with the new version.
-	DatanodeRollingUpgradePhaseUpgrade DatanodeRollingUpgradePhase = "Upgrade"
+	DatanodeMigrateRegionPhaseUpgrade DatanodeMigrateRegionPhase = "Upgrade"
 
-	// DatanodeRollingUpgradePhaseCleanup means the temp group has been drained and its
+	// DatanodeMigrateRegionPhaseCleanup means the temp group has been drained and its
 	// resources are being deleted.
-	DatanodeRollingUpgradePhaseCleanup DatanodeRollingUpgradePhase = "Cleanup"
+	DatanodeMigrateRegionPhaseCleanup DatanodeMigrateRegionPhase = "Cleanup"
 )
 
-// DatanodeRollingUpgrade tracks the progress of a Rotate-policy rolling upgrade.
-type DatanodeRollingUpgrade struct {
+// DatanodeMigrateRegion tracks the progress of a Rotate-policy region migration
+// during a rolling upgrade.
+type DatanodeMigrateRegion struct {
 	// Ordinal is the formal datanode ordinal being processed, counted from
 	// replicas-1 down to 0. -1 means the temp group is being drained to the last
 	// formal node.
 	Ordinal int32 `json:"ordinal"`
 
-	// Phase is the current phase of the rolling upgrade.
+	// Phase is the current phase of the region migration.
 	// +optional
-	Phase DatanodeRollingUpgradePhase `json:"phase,omitempty"`
+	Phase DatanodeMigrateRegionPhase `json:"phase,omitempty"`
 
 	// Policy records the migrate-region policy that started this rollout, so an
 	// in-flight rollout keeps its original strategy even if the default policy
@@ -1208,10 +1209,10 @@ type DatanodeStatus struct {
 	// +optional
 	DrainRetryAt *metav1.Time `json:"drainRetryAt,omitempty"`
 
-	// RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is
+	// MigrateRegion is the progress of a Rotate-policy region migration. It is
 	// set while a rolling upgrade with a temp datanode group is in progress.
 	// +optional
-	RollingUpgrade *DatanodeRollingUpgrade `json:"rollingUpgrade,omitempty"`
+	MigrateRegion *DatanodeMigrateRegion `json:"migrateRegion,omitempty"`
 }
 
 // FlownodeStatus is the status of flownode node.

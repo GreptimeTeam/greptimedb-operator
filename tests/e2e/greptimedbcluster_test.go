@@ -50,11 +50,11 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 	})
 
 	It("Test drain scatter rolling upgrade", func() {
-		greptimedbcluster.TestDrainScatterRollingUpgrade(ctx, h)
+		greptimedbcluster.TestDrainScatterMigrateRegion(ctx, h)
 	})
 
 	It("Test drain rotate rolling upgrade", func() {
-		greptimedbcluster.TestDrainRotateRollingUpgrade(ctx, h)
+		greptimedbcluster.TestDrainRotateMigrateRegion(ctx, h)
 	})
 
 	It("Test drain scale-down", func() {
