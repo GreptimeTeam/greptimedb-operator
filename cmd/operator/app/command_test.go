@@ -47,3 +47,40 @@ func TestBuildCacheOptions(t *testing.T) {
 		}
 	})
 }
+
+func TestNormalizeWatchNamespaces(t *testing.T) {
+	t.Run("omitted flag returns nil without error", func(t *testing.T) {
+		got, err := normalizeWatchNamespaces(nil, false)
+		if err != nil {
+			t.Fatalf("normalizeWatchNamespaces() error = %v, want nil", err)
+		}
+		if got != nil {
+			t.Fatalf("normalizeWatchNamespaces() = %v, want nil", got)
+		}
+	})
+
+	t.Run("supplied empty value is rejected", func(t *testing.T) {
+		// --watch-namespaces= (empty) and --watch-namespaces=, (only empty items)
+		for _, in := range [][]string{nil, {""}, {"", ""}} {
+			if _, err := normalizeWatchNamespaces(in, true); err == nil {
+				t.Fatalf("normalizeWatchNamespaces(%v, true) error = nil, want error", in)
+			}
+		}
+	})
+
+	t.Run("trims whitespace and drops empty entries", func(t *testing.T) {
+		got, err := normalizeWatchNamespaces([]string{"a", " b", "", "c "}, true)
+		if err != nil {
+			t.Fatalf("normalizeWatchNamespaces() error = %v, want nil", err)
+		}
+		want := []string{"a", "b", "c"}
+		if len(got) != len(want) {
+			t.Fatalf("normalizeWatchNamespaces() = %v, want %v", got, want)
+		}
+		for i := range want {
+			if got[i] != want[i] {
+				t.Fatalf("normalizeWatchNamespaces() = %v, want %v", got, want)
+			}
+		}
+	})
+}

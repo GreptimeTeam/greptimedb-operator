@@ -47,6 +47,11 @@ spec:
         # The operator keeps cluster-scoped RBAC but only watches these namespaces.
         # Specify multiple times or as a comma-separated list.
         # - --watch-namespaces=tenant-a,tenant-b
+        # NOTE: when leader election is enabled, deploy independent operators that
+        # watch disjoint namespaces into separate installation namespaces. Colocated
+        # deployments compete for the same greptimedb-operator Lease, so only the
+        # leader's namespaces are reconciled even when the watch lists do not overlap.
+        # A configurable leader election ID would allow colocated deployments.
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager
