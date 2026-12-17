@@ -59,21 +59,21 @@ type DatanodeDeployer struct {
 	// (region failover + GC disabled) with no self-heal.
 	maintenanceMode sync.Map
 
-	// drainTrackers tracks in-flight drain procedure IDs per cluster and per
+	// migrateTrackers tracks in-flight migrate procedure IDs per cluster and per
 	// datanode ID. It is keyed by the cluster's NamespacedName and maps to the
-	// cluster's drainTracker. The state is intentionally in-memory: a drain
+	// cluster's migrateTracker. The state is intentionally in-memory: a migrate
 	// submission is idempotent, so losing it on an operator restart only causes
-	// a re-submit (which metasrv either rejects while a drain is running or
+	// a re-submit (which metasrv either rejects while a migrate is running or
 	// turns into a quick no-op once the node has no leader regions left).
-	drainTrackers sync.Map
+	migrateTrackers sync.Map
 
-	// drainUnsupported remembers, per cluster, until when the metasrv is assumed
-	// not to expose the drain API (GreptimeDB < v1.4.0). While the entry is
-	// valid the drain orchestration is skipped for that cluster instead of
+	// migrateUnsupported remembers, per cluster, until when the metasrv is assumed
+	// not to expose the migrate API (GreptimeDB < v1.4.0). While the entry is
+	// valid the migrate orchestration is skipped for that cluster instead of
 	// repeatedly hitting 404 endpoints. The entry expires so an operator that
 	// upgrades GreptimeDB (or hits a transient 404) re-probes instead of keeping
-	// the drain disabled forever.
-	drainUnsupported sync.Map
+	// the migrate disabled forever.
+	migrateUnsupported sync.Map
 }
 
 var _ deployer.Deployer = &DatanodeDeployer{}
@@ -193,9 +193,9 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 		}
 
 		if oldObject != nil {
-			// Drain orchestration runs on every reconcile (not only on spec
+			// Migrate orchestration runs on every reconcile (not only on spec
 			// changes) so the Rotate rolling upgrade can advance its partition and
-			// drain one datanode at a time.
+			// migrate one datanode at a time.
 			migrateRegionNotReady := false
 			var oldSts, newSts *appsv1.StatefulSet
 			if sts, ok := newObject.(*appsv1.StatefulSet); ok {
@@ -209,7 +209,7 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 				if err := d.ensureDatanodeScaleSafety(ctx, cluster, newSts, oldSts); err != nil {
 					return err
 				}
-				if err := d.ensureMigrateRegionDrain(ctx, cluster, newSts, oldSts); err != nil {
+				if err := d.ensureMigrateRegion(ctx, cluster, newSts, oldSts); err != nil {
 					if stderrors.Is(err, deployer.ErrSyncNotReady) {
 						// The Rotate rolling upgrade is waiting for the current pod to
 						// restart with the new revision. Fall through and patch the
@@ -234,7 +234,7 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 				// If the operator's intended pod template is unchanged, preserve the
 				// live template so this patch (e.g. a metadata-only label update) does
 				// not revert out-of-band template drift and trigger a rollout without
-				// a drain.
+				// a migrate.
 				if newSts != nil && oldSts != nil && !templateIntentChanged(*newSts, *oldSts) {
 					newSts.Spec.Template = oldSts.Spec.Template
 				}
@@ -267,51 +267,51 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 	return nil
 }
 
-// drainTracker tracks in-flight drain procedures per datanode node ID for a
-// single cluster. The state is mirrored to the cluster's DatanodeStatus.Draining
+// migrateTracker tracks in-flight migrate procedures per datanode node ID for a
+// single cluster. The state is mirrored to the cluster's DatanodeStatus.Migrating
 // so a restarted operator can resume polling the same procedure IDs.
-type drainTracker struct {
+type migrateTracker struct {
 	mu   sync.Mutex
-	proc map[uint64]drainProc
+	proc map[uint64]migrateProc
 }
 
-type drainProc struct {
+type migrateProc struct {
 	procedureID string
 	status      string
 }
 
-// drainUnsupportedTTL is how long a cluster is remembered as not supporting the
-// drain API before the operator re-probes it.
-const drainUnsupportedTTL = 30 * time.Minute
+// migrateUnsupportedTTL is how long a cluster is remembered as not supporting the
+// migrate API before the operator re-probes it.
+const migrateUnsupportedTTL = 30 * time.Minute
 
-func (t *drainTracker) get(nodeID uint64) (drainProc, bool) {
+func (t *migrateTracker) get(nodeID uint64) (migrateProc, bool) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	p, ok := t.proc[nodeID]
 	return p, ok
 }
 
-func (t *drainTracker) put(nodeID uint64, p drainProc) {
+func (t *migrateTracker) put(nodeID uint64, p migrateProc) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.proc[nodeID] = p
 }
 
-func (t *drainTracker) delete(nodeID uint64) {
+func (t *migrateTracker) delete(nodeID uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	delete(t.proc, nodeID)
 }
 
-// snapshot returns a copy of the tracked drains, sorted by node ID for a stable
+// snapshot returns a copy of the tracked migrates, sorted by node ID for a stable
 // status output.
-func (t *drainTracker) snapshot() []v1alpha1.DatanodeDrainStatus {
+func (t *migrateTracker) snapshot() []v1alpha1.DatanodeMigrateStatus {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
-	out := make([]v1alpha1.DatanodeDrainStatus, 0, len(t.proc))
+	out := make([]v1alpha1.DatanodeMigrateStatus, 0, len(t.proc))
 	for nodeID, p := range t.proc {
-		out = append(out, v1alpha1.DatanodeDrainStatus{
+		out = append(out, v1alpha1.DatanodeMigrateStatus{
 			NodeID:      nodeID,
 			ProcedureID: p.procedureID,
 			Status:      p.status,
@@ -321,10 +321,10 @@ func (t *drainTracker) snapshot() []v1alpha1.DatanodeDrainStatus {
 	return out
 }
 
-// reset rebuilds the tracker from persisted drain state, keeping only the given
-// node IDs. This scopes the tracker to the current drain operation and drops
+// reset rebuilds the tracker from persisted migrate state, keeping only the given
+// node IDs. This scopes the tracker to the current migrate operation and drops
 // stale entries left by an aborted previous operation.
-func (t *drainTracker) reset(draining []v1alpha1.DatanodeDrainStatus, keep []uint64) {
+func (t *migrateTracker) reset(migrating []v1alpha1.DatanodeMigrateStatus, keep []uint64) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 
@@ -333,93 +333,93 @@ func (t *drainTracker) reset(draining []v1alpha1.DatanodeDrainStatus, keep []uin
 		keepSet[id] = struct{}{}
 	}
 
-	t.proc = make(map[uint64]drainProc)
-	for _, s := range draining {
+	t.proc = make(map[uint64]migrateProc)
+	for _, s := range migrating {
 		if s.ProcedureID == "" {
 			continue
 		}
 		if _, ok := keepSet[s.NodeID]; ok {
-			t.proc[s.NodeID] = drainProc{procedureID: s.ProcedureID, status: s.Status}
+			t.proc[s.NodeID] = migrateProc{procedureID: s.ProcedureID, status: s.Status}
 		}
 	}
 }
 
-func (d *DatanodeDeployer) getDrainTracker(cluster *v1alpha1.GreptimeDBCluster) *drainTracker {
+func (d *DatanodeDeployer) getMigrateTracker(cluster *v1alpha1.GreptimeDBCluster) *migrateTracker {
 	key := client.ObjectKeyFromObject(cluster)
-	value, _ := d.drainTrackers.LoadOrStore(key, &drainTracker{proc: map[uint64]drainProc{}})
-	return value.(*drainTracker)
+	value, _ := d.migrateTrackers.LoadOrStore(key, &migrateTracker{proc: map[uint64]migrateProc{}})
+	return value.(*migrateTracker)
 }
 
-// retryDrain wraps a drain error with a fine-grained retry delay computed from
-// the cluster's persisted DrainFailures counter. Only transient and failed
-// drain errors are wrapped; every other error (in-progress, unsupported, or a
-// non-drain error) passes through unchanged so the existing handling still
+// retryMigrate wraps a migrate error with a fine-grained retry delay computed from
+// the cluster's persisted MigrateFailures counter. Only transient and failed
+// migrate errors are wrapped; every other error (in-progress, unsupported, or a
+// non-migrate error) passes through unchanged so the existing handling still
 // applies. The incremented counter is persisted to status so the backoff
 // survives an operator restart.
-func (d *DatanodeDeployer) retryDrain(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, err error) error {
+func (d *DatanodeDeployer) retryMigrate(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, err error) error {
 	if err == nil {
 		return nil
 	}
 
 	// These are handled by the controller's fixed-requeue paths and must not be
-	// treated as a drain failure.
-	if stderrors.Is(err, deployer.ErrDrainInProgress) || stderrors.Is(err, deployer.ErrSyncNotReady) {
+	// treated as a migrate failure.
+	if stderrors.Is(err, deployer.ErrMigrateInProgress) || stderrors.Is(err, deployer.ErrSyncNotReady) {
 		return err
 	}
 
-	class := common.ClassifyDrainError(err)
-	if class != common.DrainErrorTransient && class != common.DrainErrorFailed {
+	class := common.ClassifyMigrateError(err)
+	if class != common.MigrateErrorTransient && class != common.MigrateErrorFailed {
 		return err
 	}
 
-	cluster.Status.Datanode.DrainFailures++
-	after := common.DrainRetryDelay(cluster.Status.Datanode.DrainFailures, class)
+	cluster.Status.Datanode.MigrateFailures++
+	after := common.MigrateRetryDelay(cluster.Status.Datanode.MigrateFailures, class)
 
 	// metav1.Time truncates fractional seconds on JSON serialization, so round
 	// the deadline up to the next whole second. Otherwise a short delay such as
 	// one second could be persisted as almost nothing (e.g. now+.9s -> now).
 	retryAt := metav1.NewTime(time.Now().Add(after).Truncate(time.Second).Add(time.Second))
-	cluster.Status.Datanode.DrainRetryAt = &retryAt
+	cluster.Status.Datanode.MigrateRetryAt = &retryAt
 
-	klog.Warningf("Drain failed for cluster %s/%s; will retry after %s (failures=%d): %v",
-		cluster.Namespace, cluster.Name, after, cluster.Status.Datanode.DrainFailures, err)
+	klog.Warningf("Migrate failed for cluster %s/%s; will retry after %s (failures=%d): %v",
+		cluster.Namespace, cluster.Name, after, cluster.Status.Datanode.MigrateFailures, err)
 
 	// Persist the counter and deadline even though the caller also persists the
-	// drain tracker, so failure paths that return without a tracker update
+	// migrate tracker, so failure paths that return without a tracker update
 	// (e.g. mark-schedulable) still record the backoff before the operator can
-	// restart. This write re-enqueues the cluster, but drainRetryDelay gates the
-	// next metasrv call until DrainRetryAt.
-	if perr := d.persistDrainRetryState(ctx, cluster); perr != nil {
-		klog.Errorf("Failed to persist drain retry state: %s", perr)
+	// restart. This write re-enqueues the cluster, but migrateRetryDelay gates the
+	// next metasrv call until MigrateRetryAt.
+	if perr := d.persistMigrateRetryState(ctx, cluster); perr != nil {
+		klog.Errorf("Failed to persist migrate retry state: %s", perr)
 	}
 
 	return &deployer.RetryError{After: after, Cause: err}
 }
 
-// persistDrainRetryState persists only the drain retry fields, preserving the
-// current draining list. Persisting the whole status here would race with
-// persistDrainStatus (which drops the failed procedure) and could resurrect a
-// dead procedure in status.datanode.draining.
-func (d *DatanodeDeployer) persistDrainRetryState(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
+// persistMigrateRetryState persists only the migrate retry fields, preserving the
+// current migrating list. Persisting the whole status here would race with
+// persistMigrateStatus (which drops the failed procedure) and could resurrect a
+// dead procedure in status.datanode.migrating.
+func (d *DatanodeDeployer) persistMigrateRetryState(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
 	return retry.RetryOnConflict(retry.DefaultBackoff, func() error {
 		latest := new(v1alpha1.GreptimeDBCluster)
 		if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
 			return err
 		}
-		latest.Status.Datanode.DrainFailures = cluster.Status.Datanode.DrainFailures
-		if cluster.Status.Datanode.DrainRetryAt != nil {
-			latest.Status.Datanode.DrainRetryAt = cluster.Status.Datanode.DrainRetryAt.DeepCopy()
+		latest.Status.Datanode.MigrateFailures = cluster.Status.Datanode.MigrateFailures
+		if cluster.Status.Datanode.MigrateRetryAt != nil {
+			latest.Status.Datanode.MigrateRetryAt = cluster.Status.Datanode.MigrateRetryAt.DeepCopy()
 		} else {
-			latest.Status.Datanode.DrainRetryAt = nil
+			latest.Status.Datanode.MigrateRetryAt = nil
 		}
 		return d.Status().Update(ctx, latest)
 	})
 }
 
-// drainRetryDelay returns the remaining time until the next drain retry is
+// migrateRetryDelay returns the remaining time until the next migrate retry is
 // allowed, or zero when the deadline has passed or is not set.
-func (d *DatanodeDeployer) drainRetryDelay(cluster *v1alpha1.GreptimeDBCluster) time.Duration {
-	retryAt := cluster.Status.Datanode.DrainRetryAt
+func (d *DatanodeDeployer) migrateRetryDelay(cluster *v1alpha1.GreptimeDBCluster) time.Duration {
+	retryAt := cluster.Status.Datanode.MigrateRetryAt
 	if retryAt == nil {
 		return 0
 	}
@@ -429,48 +429,48 @@ func (d *DatanodeDeployer) drainRetryDelay(cluster *v1alpha1.GreptimeDBCluster) 
 	return 0
 }
 
-// markDatanodeSchedulable marks a datanode schedulable, honoring the drain retry
-// deadline and applying the drain backoff on transient failures.
+// markDatanodeSchedulable marks a datanode schedulable, honoring the migrate retry
+// deadline and applying the migrate backoff on transient failures.
 func (d *DatanodeDeployer) markDatanodeSchedulable(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) error {
-	if remaining := d.drainRetryDelay(cluster); remaining > 0 {
+	if remaining := d.migrateRetryDelay(cluster); remaining > 0 {
 		return &deployer.RetryError{After: remaining}
 	}
 	if err := common.MarkDatanodeSchedulable(ctx, common.GetMetaHTTPServiceURL(cluster), nodeID); err != nil {
-		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-			d.markDrainUnsupported(cluster)
+		if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+			d.markMigrateUnsupported(cluster)
 			return nil
 		}
-		return d.retryDrain(ctx, cluster, err)
+		return d.retryMigrate(ctx, cluster, err)
 	}
 
-	// The node is schedulable again and can own leaders, so a completed-drain
+	// The node is schedulable again and can own leaders, so a completed-migrate
 	// marker recorded for it (e.g. by a previous rolling upgrade) is stale.
-	// Clear it so a later drain operation re-drains the node instead of trusting
+	// Clear it so a later migrate operation re-migrates the node instead of trusting
 	// the stale marker. The caller persists the status.
-	d.clearDrainMarker(cluster, nodeID)
+	d.clearMigrateMarker(cluster, nodeID)
 	return nil
 }
 
-// clearDrainMarker removes the completed-drain entry for nodeID from the
-// in-memory tracker and the in-memory draining status. The caller persists the
-// status (persistMigrateRegion or clearDrainState), so a failed status write
+// clearMigrateMarker removes the completed-migrate entry for nodeID from the
+// in-memory tracker and the in-memory migrating status. The caller persists the
+// status (persistMigrateRegion or clearMigrateState), so a failed status write
 // retries the whole operation instead of leaving the marker half-cleared.
-func (d *DatanodeDeployer) clearDrainMarker(cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) {
-	tracker := d.getDrainTracker(cluster)
+func (d *DatanodeDeployer) clearMigrateMarker(cluster *v1alpha1.GreptimeDBCluster, nodeID uint64) {
+	tracker := d.getMigrateTracker(cluster)
 	tracker.delete(nodeID)
 
-	draining := cluster.Status.Datanode.Draining
-	kept := make([]v1alpha1.DatanodeDrainStatus, 0, len(draining))
-	for _, s := range draining {
+	migrating := cluster.Status.Datanode.Migrating
+	kept := make([]v1alpha1.DatanodeMigrateStatus, 0, len(migrating))
+	for _, s := range migrating {
 		if s.NodeID != nodeID {
 			kept = append(kept, s)
 		}
 	}
-	cluster.Status.Datanode.Draining = kept
+	cluster.Status.Datanode.Migrating = kept
 }
 
-func (d *DatanodeDeployer) isDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) bool {
-	value, ok := d.drainUnsupported.Load(client.ObjectKeyFromObject(cluster))
+func (d *DatanodeDeployer) isMigrateUnsupported(cluster *v1alpha1.GreptimeDBCluster) bool {
+	value, ok := d.migrateUnsupported.Load(client.ObjectKeyFromObject(cluster))
 	if !ok {
 		return false
 	}
@@ -479,17 +479,17 @@ func (d *DatanodeDeployer) isDrainUnsupported(cluster *v1alpha1.GreptimeDBCluste
 		return false
 	}
 	if time.Now().After(expiresAt) {
-		d.drainUnsupported.Delete(client.ObjectKeyFromObject(cluster))
+		d.migrateUnsupported.Delete(client.ObjectKeyFromObject(cluster))
 		return false
 	}
 	return true
 }
 
-func (d *DatanodeDeployer) markDrainUnsupported(cluster *v1alpha1.GreptimeDBCluster) {
-	d.drainUnsupported.Store(client.ObjectKeyFromObject(cluster), time.Now().Add(drainUnsupportedTTL))
+func (d *DatanodeDeployer) markMigrateUnsupported(cluster *v1alpha1.GreptimeDBCluster) {
+	d.migrateUnsupported.Store(client.ObjectKeyFromObject(cluster), time.Now().Add(migrateUnsupportedTTL))
 }
 
-// ensureDatanodeScaleSafety drains datanodes before they are removed by a
+// ensureDatanodeScaleSafety migrates datanodes before they are removed by a
 // scale-down and restores scheduling for datanodes added by a scale-up.
 func (d *DatanodeDeployer) ensureDatanodeScaleSafety(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts, oldSts *appsv1.StatefulSet) error {
 	if newSts.Spec.Replicas == nil || oldSts.Spec.Replicas == nil {
@@ -509,31 +509,31 @@ func (d *DatanodeDeployer) ensureDatanodeScaleSafety(ctx context.Context, cluste
 
 	switch {
 	case newReplicas < oldReplicas:
-		drained, err := d.drainScaleDownPods(ctx, cluster, newSts, newReplicas, oldReplicas)
+		migrated, err := d.migrateScaleDownPods(ctx, cluster, newSts, newReplicas, oldReplicas)
 		if err != nil {
 			return err
 		}
-		if !drained {
-			return deployer.ErrDrainInProgress
+		if !migrated {
+			return deployer.ErrMigrateInProgress
 		}
 	case newReplicas > oldReplicas:
 		return d.markScaleUpPodsSchedulable(ctx, cluster, newSts, oldReplicas, newReplicas)
 	default:
 		// Replica counts match. A scale-down that completed on a previous
-		// reconcile has now taken effect, so the completed-drain markers it left
+		// reconcile has now taken effect, so the completed-migrate markers it left
 		// in status are stale. Clear them, but only when no rolling upgrade is in
-		// progress so an in-flight rolling-upgrade drain entry is not dropped.
+		// progress so an in-flight rolling-upgrade migrate entry is not dropped.
 		if cluster.Status.Datanode.MigrateRegion == nil {
-			return d.clearDrainState(ctx, cluster)
+			return d.clearMigrateState(ctx, cluster)
 		}
 	}
 
 	return nil
 }
 
-// drainScaleDownPods drains the datanodes whose StatefulSet ordinals fall in
-// [newReplicas, oldReplicas). It returns true only when every node is fully drained.
-func (d *DatanodeDeployer) drainScaleDownPods(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, newReplicas, oldReplicas int32) (bool, error) {
+// migrateScaleDownPods migrates the datanodes whose StatefulSet ordinals fall in
+// [newReplicas, oldReplicas). It returns true only when every node is fully migrated.
+func (d *DatanodeDeployer) migrateScaleDownPods(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, newReplicas, oldReplicas int32) (bool, error) {
 	groupID, startNodeID, err := d.datanodeNodeIDParams(cluster, sts.Name)
 	if err != nil {
 		return false, err
@@ -541,119 +541,119 @@ func (d *DatanodeDeployer) drainScaleDownPods(ctx context.Context, cluster *v1al
 
 	metaURL := common.GetMetaHTTPServiceURL(cluster)
 
-	if d.isDrainUnsupported(cluster) {
-		// Older metasrv without the drain API: fall back to the previous
+	if d.isMigrateUnsupported(cluster) {
+		// Older metasrv without the migrate API: fall back to the previous
 		// scale-down behavior (rely on region failover).
 		return true, nil
 	}
 
-	tracker := d.getDrainTracker(cluster)
+	tracker := d.getMigrateTracker(cluster)
 
 	nodeIDs := make([]uint64, 0, oldReplicas-newReplicas)
 	for ordinal := newReplicas; ordinal < oldReplicas; ordinal++ {
 		nodeIDs = append(nodeIDs, common.DatanodeNodeID(ordinal, groupID, startNodeID))
 	}
-	tracker.reset(cluster.Status.Datanode.Draining, nodeIDs)
+	tracker.reset(cluster.Status.Datanode.Migrating, nodeIDs)
 
-	allDrained := true
+	allMigrated := true
 	for _, nodeID := range nodeIDs {
-		drained, err := d.drainNode(ctx, cluster, metaURL, tracker, nodeID, nil)
-		if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-			klog.Warningf("metasrv %q does not support datanode drain; skipping drain and falling back to direct scale-down", metaURL)
-			d.markDrainUnsupported(cluster)
+		migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, nil)
+		if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+			klog.Warningf("metasrv %q does not support datanode migrate; skipping migrate and falling back to direct scale-down", metaURL)
+			d.markMigrateUnsupported(cluster)
 			return true, nil
 		}
 		if err != nil {
 			// Persist the tracker (with any failed procedure removed) so the next
-			// reconcile resubmits a fresh drain instead of polling a dead procedure.
-			if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
-				klog.Errorf("Failed to update drain status after drain error: %s", perr)
+			// reconcile resubmits a fresh migrate instead of polling a dead procedure.
+			if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
+				klog.Errorf("Failed to update migrate status after migrate error: %s", perr)
 			}
 			return false, err
 		}
-		if !drained {
-			allDrained = false
+		if !migrated {
+			allMigrated = false
 		}
 	}
 
-	if err := d.persistDrainStatus(ctx, cluster, tracker); err != nil {
+	if err := d.persistMigrateStatus(ctx, cluster, tracker); err != nil {
 		return false, err
 	}
-	return allDrained, nil
+	return allMigrated, nil
 }
 
-// drainNode ensures the given datanode has no leader regions left. It returns:
-//   - (true, nil) when the node is drained,
-//   - (false, nil) when a drain is still in progress,
+// migrateNode ensures the given datanode has no leader regions left. It returns:
+//   - (true, nil) when the node is migrated,
+//   - (false, nil) when a migrate is still in progress,
 //   - (false, err) on failure.
-func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, tracker *drainTracker, nodeID uint64, targetNodeID *uint64) (bool, error) {
+func (d *DatanodeDeployer) migrateNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, tracker *migrateTracker, nodeID uint64, targetNodeID *uint64) (bool, error) {
 	// Honor the retry deadline before any metasrv call, whether submitting a
-	// fresh drain or polling a tracked procedure. Requeue for the remaining
+	// fresh migrate or polling a tracked procedure. Requeue for the remaining
 	// delay rather than polling every fixed interval.
-	if remaining := d.drainRetryDelay(cluster); remaining > 0 {
+	if remaining := d.migrateRetryDelay(cluster); remaining > 0 {
 		return false, &deployer.RetryError{After: remaining}
 	}
 
 	proc, ok := tracker.get(nodeID)
 	if ok && proc.status == common.ProcedureStateDone {
-		// The node was drained in a previous reconcile. The completed drain is
+		// The node was migrated in a previous reconcile. The completed migrate is
 		// kept in the tracker so a multi-node scale-down does not resubmit a
-		// no-op drain for this node while another node is still draining.
+		// no-op migrate for this node while another node is still migrating.
 		return true, nil
 	}
 	if !ok || proc.procedureID == "" {
-		id, err := common.SubmitDatanodeDrain(ctx, metaURL, nodeID, targetNodeID)
+		id, err := common.SubmitDatanodeMigrate(ctx, metaURL, nodeID, targetNodeID)
 		if err != nil {
-			if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-				return false, fmt.Errorf("%w: node %d", common.ErrDatanodeDrainUnsupported, nodeID)
+			if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+				return false, fmt.Errorf("%w: node %d", common.ErrDatanodeMigrateUnsupported, nodeID)
 			}
-			if stderrors.Is(err, common.ErrDatanodeDrainRunning) {
-				// A drain submitted by a previous operator instance or a concurrent
+			if stderrors.Is(err, common.ErrDatanodeMigrateRunning) {
+				// A migrate submitted by a previous operator instance or a concurrent
 				// reconcile is still running; wait and resubmit once it settles.
-				klog.V(2).Infof("datanode %d is already being drained; waiting for it to finish", nodeID)
+				klog.V(2).Infof("datanode %d is already being migrated; waiting for it to finish", nodeID)
 				return false, nil
 			}
-			return false, d.retryDrain(ctx, cluster, err)
+			return false, d.retryMigrate(ctx, cluster, err)
 		}
-		proc = drainProc{procedureID: id, status: common.ProcedureStateRunning}
+		proc = migrateProc{procedureID: id, status: common.ProcedureStateRunning}
 		tracker.put(nodeID, proc)
 	}
 
 	status, procError, err := common.ProcedureStatus(ctx, metaURL, proc.procedureID)
 	if err != nil {
-		if stderrors.Is(err, common.ErrDatanodeDrainProcedureNotFound) {
+		if stderrors.Is(err, common.ErrDatanodeMigrateProcedureNotFound) {
 			// metasrv garbage-collected the procedure after it finished or failed.
 			// Drop the dead procedure so the next reconcile resubmits a fresh
-			// drain, and apply the failed-class backoff.
+			// migrate, and apply the failed-class backoff.
 			tracker.delete(nodeID)
-			return false, d.retryDrain(ctx, cluster, fmt.Errorf("%w: procedure %s no longer exists", common.ErrDatanodeDrainFailed, proc.procedureID))
+			return false, d.retryMigrate(ctx, cluster, fmt.Errorf("%w: procedure %s no longer exists", common.ErrDatanodeMigrateFailed, proc.procedureID))
 		}
-		return false, d.retryDrain(ctx, cluster, err)
+		return false, d.retryMigrate(ctx, cluster, err)
 	}
 	proc.status = status
 
 	switch status {
 	case common.ProcedureStateDone:
-		// Keep the completed drain in the tracker with a terminal status instead
-		// of deleting it. A multi-node scale-down re-runs drainNode for every
+		// Keep the completed migrate in the tracker with a terminal status instead
+		// of deleting it. A multi-node scale-down re-runs migrateNode for every
 		// remaining ordinal on each reconcile; without the Done marker it would
-		// resubmit a no-op drain for the already-drained node while the others
-		// are still draining. The marker is dropped when the tracker is reset
+		// resubmit a no-op migrate for the already-migrated node while the others
+		// are still migrating. The marker is dropped when the tracker is reset
 		// for the next operation or cleared on scale-up.
-		tracker.put(nodeID, drainProc{procedureID: proc.procedureID, status: common.ProcedureStateDone})
-		// The node drained, so reset the retry backoff. The caller persists the
+		tracker.put(nodeID, migrateProc{procedureID: proc.procedureID, status: common.ProcedureStateDone})
+		// The node migrated, so reset the retry backoff. The caller persists the
 		// reset together with the tracker update.
-		cluster.Status.Datanode.DrainFailures = 0
-		cluster.Status.Datanode.DrainRetryAt = nil
-		klog.Infof("Drained datanode %d", nodeID)
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		klog.Infof("Migrated datanode %d", nodeID)
 		return true, nil
 	case common.ProcedureStateFailed, common.ProcedureStatePoisoned:
 		tracker.delete(nodeID)
-		msg := fmt.Sprintf("drain procedure %s for datanode %d ended in state %s", proc.procedureID, nodeID, status)
+		msg := fmt.Sprintf("migrate procedure %s for datanode %d ended in state %s", proc.procedureID, nodeID, status)
 		if procError != "" {
 			msg = fmt.Sprintf("%s: %s", msg, procError)
 		}
-		return false, d.retryDrain(ctx, cluster, fmt.Errorf("%w: %s", common.ErrDatanodeDrainFailed, msg))
+		return false, d.retryMigrate(ctx, cluster, fmt.Errorf("%w: %s", common.ErrDatanodeMigrateFailed, msg))
 	default:
 		// Running, Retrying, PrepareRollback, or RollingBack.
 		tracker.put(nodeID, proc)
@@ -661,26 +661,26 @@ func (d *DatanodeDeployer) drainNode(ctx context.Context, cluster *v1alpha1.Grep
 	}
 }
 
-// persistDrainStatus mirrors the tracker into the cluster's DatanodeStatus.Draining.
-func (d *DatanodeDeployer) persistDrainStatus(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, tracker *drainTracker) error {
-	draining := tracker.snapshot()
-	if reflect.DeepEqual(cluster.Status.Datanode.Draining, draining) {
+// persistMigrateStatus mirrors the tracker into the cluster's DatanodeStatus.Migrating.
+func (d *DatanodeDeployer) persistMigrateStatus(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, tracker *migrateTracker) error {
+	migrating := tracker.snapshot()
+	if reflect.DeepEqual(cluster.Status.Datanode.Migrating, migrating) {
 		return nil
 	}
 
-	cluster.Status.Datanode.Draining = draining
+	cluster.Status.Datanode.Migrating = migrating
 	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-		klog.Errorf("Failed to update drain status: %s", err)
+		klog.Errorf("Failed to update migrate status: %s", err)
 		return err
 	}
 	return nil
 }
 
-// ensureMigrateRegionDrain drains datanodes before a pod-restarting update (an
+// ensureMigrateRegion migrates datanodes before a pod-restarting update (an
 // image or config change) so leader regions are migrated away before the
 // StatefulSet controller rolls the pods. It dispatches to the Scatter or Rotate
 // policy based on the datanode's migrate-region policy.
-func (d *DatanodeDeployer) ensureMigrateRegionDrain(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts, oldSts *appsv1.StatefulSet) error {
+func (d *DatanodeDeployer) ensureMigrateRegion(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts, oldSts *appsv1.StatefulSet) error {
 	if newSts.Spec.Replicas == nil || oldSts.Spec.Replicas == nil {
 		return nil
 	}
@@ -696,7 +696,7 @@ func (d *DatanodeDeployer) ensureMigrateRegionDrain(ctx context.Context, cluster
 	if !spec.IsMigrateRegionEnabled() {
 		return nil
 	}
-	if d.isDrainUnsupported(cluster) {
+	if d.isMigrateUnsupported(cluster) {
 		return nil
 	}
 
@@ -710,7 +710,7 @@ func (d *DatanodeDeployer) ensureMigrateRegionDrain(ctx context.Context, cluster
 	if migrateRegionPolicy(spec, cluster.Status.Datanode.MigrateRegion) == v1alpha1.MigrateRegionPolicyRotate {
 		return d.ensureRotateMigrateRegion(ctx, cluster, newSts, oldSts)
 	}
-	return d.ensureScatterMigrateRegionDrain(ctx, cluster, newSts, oldSts)
+	return d.ensureScatterMigrateRegion(ctx, cluster, newSts, oldSts)
 }
 
 // migrateRegionPolicy returns the policy a new or in-flight rolling upgrade
@@ -718,7 +718,7 @@ func (d *DatanodeDeployer) ensureMigrateRegionDrain(ctx context.Context, cluster
 // not silently switched when the default changes across an operator upgrade.
 // Rollouts started before DatanodeMigrateRegion.Policy existed leave it empty;
 // for those, rotate-only phases identify a legacy Rotate rollout, an explicitly
-// set Rotate spec policy is honored during the shared Drain/Upgrade phases, and
+// set Rotate spec policy is honored during the shared Migrate/Upgrade phases, and
 // anything else falls back to the previous Scatter default.
 func migrateRegionPolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeMigrateRegion) v1alpha1.MigrateRegionPolicy {
 	if ru == nil {
@@ -740,13 +740,13 @@ func migrateRegionPolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeMigra
 	return v1alpha1.MigrateRegionPolicyScatter
 }
 
-// ensureScatterMigrateRegionDrain implements the Scatter rolling update policy:
-// it drains one datanode at a time with no pinned target (metasrv scatters the
+// ensureScatterMigrateRegion implements the Scatter rolling update policy:
+// it migrates one datanode at a time with no pinned target (metasrv scatters the
 // leader regions to any available node), lowers the StatefulSet partition to
-// restart that pod with the new version, and repeats down to ordinal 0. Draining
+// restart that pod with the new version, and repeats down to ordinal 0. Migrating
 // one node at a time guarantees there is always a schedulable target for the
 // migrated regions.
-func (d *DatanodeDeployer) ensureScatterMigrateRegionDrain(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts, oldSts *appsv1.StatefulSet) error {
+func (d *DatanodeDeployer) ensureScatterMigrateRegion(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, newSts, oldSts *appsv1.StatefulSet) error {
 	groupID, startNodeID, err := d.datanodeNodeIDParams(cluster, newSts.Name)
 	if err != nil {
 		return err
@@ -757,65 +757,65 @@ func (d *DatanodeDeployer) ensureScatterMigrateRegionDrain(ctx context.Context, 
 	if ru == nil {
 		ru = &v1alpha1.DatanodeMigrateRegion{
 			Ordinal: replicas - 1,
-			Phase:   v1alpha1.DatanodeMigrateRegionPhaseDrain,
+			Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
 			Policy:  v1alpha1.MigrateRegionPolicyScatter,
 		}
 		cluster.Status.Datanode.MigrateRegion = ru
 	}
 
 	if ru.Ordinal < 0 {
-		// All formal datanodes have been drained and restarted. Clear the retry
-		// state and the completed-drain markers so the next unrelated operation
-		// starts with a fresh backoff and an empty draining list.
+		// All formal datanodes have been migrated and restarted. Clear the retry
+		// state and the completed-migrate markers so the next unrelated operation
+		// starts with a fresh backoff and an empty migrating list.
 		cluster.Status.Datanode.MigrateRegion = nil
-		cluster.Status.Datanode.Draining = nil
-		cluster.Status.Datanode.DrainFailures = 0
-		cluster.Status.Datanode.DrainRetryAt = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
 		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 
 	switch ru.Phase {
-	case v1alpha1.DatanodeMigrateRegionPhaseDrain:
-		return d.scatterDrainFormalNode(ctx, cluster, groupID, startNodeID)
+	case v1alpha1.DatanodeMigrateRegionPhaseMigrate:
+		return d.scatterMigrateFormalNode(ctx, cluster, groupID, startNodeID)
 	case v1alpha1.DatanodeMigrateRegionPhaseUpgrade:
 		return d.scatterUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID)
 	}
 	return nil
 }
 
-// scatterDrainFormalNode drains the current formal datanode with no target so
+// scatterMigrateFormalNode migrates the current formal datanode with no target so
 // metasrv scatters its leader regions, then advances to the Upgrade phase.
-func (d *DatanodeDeployer) scatterDrainFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
+func (d *DatanodeDeployer) scatterMigrateFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
 	ru := cluster.Status.Datanode.MigrateRegion
 
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
 	metaURL := common.GetMetaHTTPServiceURL(cluster)
-	tracker := d.getDrainTracker(cluster)
-	tracker.reset(cluster.Status.Datanode.Draining, []uint64{nodeID})
+	tracker := d.getMigrateTracker(cluster)
+	tracker.reset(cluster.Status.Datanode.Migrating, []uint64{nodeID})
 
-	drained, err := d.drainNode(ctx, cluster, metaURL, tracker, nodeID, nil)
-	if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-		d.markDrainUnsupported(cluster)
+	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, nil)
+	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+		d.markMigrateUnsupported(cluster)
 		return nil
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
-		// reconcile resubmits a fresh drain instead of polling a dead procedure.
-		if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
-			klog.Errorf("Failed to update drain status after drain error: %s", perr)
+		// reconcile resubmits a fresh migrate instead of polling a dead procedure.
+		if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
+			klog.Errorf("Failed to update migrate status after migrate error: %s", perr)
 		}
 		return err
 	}
 
-	if err := d.persistDrainStatus(ctx, cluster, tracker); err != nil {
+	if err := d.persistMigrateStatus(ctx, cluster, tracker); err != nil {
 		return err
 	}
 
-	if !drained {
-		return d.persistMigrateRegion(ctx, cluster, deployer.ErrDrainInProgress)
+	if !migrated {
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
-	// Drained: the builder lowers the partition from the rotation state so the
+	// Migrated: the builder lowers the partition from the rotation state so the
 	// current pod is restarted.
 	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseUpgrade
 	return d.persistMigrateRegion(ctx, cluster, nil)
@@ -834,7 +834,7 @@ func (d *DatanodeDeployer) scatterUpgradeFormalNode(ctx context.Context, cluster
 		return deployer.ErrSyncNotReady
 	}
 
-	// Mark the upgraded node schedulable so the next node can drain into it.
+	// Mark the upgraded node schedulable so the next node can migrate into it.
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
 	if err := d.markDatanodeSchedulable(ctx, cluster, nodeID); err != nil {
 		return err
@@ -845,11 +845,11 @@ func (d *DatanodeDeployer) scatterUpgradeFormalNode(ctx context.Context, cluster
 	} else {
 		ru.Ordinal--
 	}
-	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseDrain
+	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseMigrate
 	return d.persistMigrateRegion(ctx, cluster, nil)
 }
 
-// ensureRotateMigrateRegion implements the Rotate rolling update policy: it drains one
+// ensureRotateMigrateRegion implements the Rotate rolling update policy: it migrates one
 // formal datanode at a time into a temp datanode group, lowers the StatefulSet
 // partition to restart that pod with the new version, and rotates the regions
 // across the nodes (N+1 rounds).
@@ -869,8 +869,8 @@ func (d *DatanodeDeployer) ensureRotateMigrateRegion(ctx context.Context, cluste
 		}
 		cluster.Status.Datanode.MigrateRegion = ru
 		// Requeue so the temp datanode group is generated and created before the
-		// first drain targets it.
-		return d.persistMigrateRegion(ctx, cluster, deployer.ErrDrainInProgress)
+		// first migrate targets it.
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
 	if ru.Ordinal < 0 {
@@ -880,8 +880,8 @@ func (d *DatanodeDeployer) ensureRotateMigrateRegion(ctx context.Context, cluste
 	switch ru.Phase {
 	case v1alpha1.DatanodeMigrateRegionPhasePrepareTemp:
 		return d.prepareTempGroup(ctx, cluster, groupID, startNodeID, replicas)
-	case v1alpha1.DatanodeMigrateRegionPhaseDrain:
-		return d.rotateDrainFormalNode(ctx, cluster, groupID, startNodeID, replicas)
+	case v1alpha1.DatanodeMigrateRegionPhaseMigrate:
+		return d.rotateMigrateFormalNode(ctx, cluster, groupID, startNodeID, replicas)
 	case v1alpha1.DatanodeMigrateRegionPhaseUpgrade:
 		return d.rotateUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
 	}
@@ -889,7 +889,7 @@ func (d *DatanodeDeployer) ensureRotateMigrateRegion(ctx context.Context, cluste
 }
 
 // prepareTempGroup waits for the auto-generated temp datanode group to be ready
-// before the Rotate rolling upgrade drains the first formal datanode into it.
+// before the Rotate rolling upgrade migrates the first formal datanode into it.
 func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID, replicas int32) error {
 	ru := cluster.Status.Datanode.MigrateRegion
 
@@ -901,12 +901,12 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 	if !ready {
 		// The temp StatefulSet has been generated (MigrateRegion != nil) but its
 		// pod is not ready yet. Wait without patching the formal StatefulSet.
-		return d.persistMigrateRegion(ctx, cluster, deployer.ErrDrainInProgress)
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
 	// The temp node reuses a fixed node ID (1<<32 | 0) across rolling upgrades.
-	// A previous rotation drained it before deleting the temp group, which leaves
-	// it unschedulable in metasrv. Reset it so it can be used as a drain target.
+	// A previous rotation migrated it before deleting the temp group, which leaves
+	// it unschedulable in metasrv. Reset it so it can be used as a migrate target.
 	tempNodeID, err := d.tempDatanodeNodeID(cluster)
 	if err != nil {
 		return err
@@ -915,14 +915,14 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 		return err
 	}
 
-	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseDrain
-	return d.rotateDrainFormalNode(ctx, cluster, groupID, startNodeID, replicas)
+	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseMigrate
+	return d.rotateMigrateFormalNode(ctx, cluster, groupID, startNodeID, replicas)
 }
 
-// rotateDrainFormalNode drains the current formal datanode into its rotation
+// rotateMigrateFormalNode migrates the current formal datanode into its rotation
 // target, then lowers the StatefulSet partition so the pod restarts with the new
 // version.
-func (d *DatanodeDeployer) rotateDrainFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID, replicas int32) error {
+func (d *DatanodeDeployer) rotateMigrateFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID, replicas int32) error {
 	ru := cluster.Status.Datanode.MigrateRegion
 
 	target, err := d.rotateTargetNodeID(cluster, ru.Ordinal, replicas, groupID, startNodeID)
@@ -932,32 +932,32 @@ func (d *DatanodeDeployer) rotateDrainFormalNode(ctx context.Context, cluster *v
 
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
 	metaURL := common.GetMetaHTTPServiceURL(cluster)
-	tracker := d.getDrainTracker(cluster)
-	tracker.reset(cluster.Status.Datanode.Draining, []uint64{nodeID})
+	tracker := d.getMigrateTracker(cluster)
+	tracker.reset(cluster.Status.Datanode.Migrating, []uint64{nodeID})
 
-	drained, err := d.drainNode(ctx, cluster, metaURL, tracker, nodeID, target)
-	if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-		d.markDrainUnsupported(cluster)
+	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, target)
+	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+		d.markMigrateUnsupported(cluster)
 		return nil
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
-		// reconcile resubmits a fresh drain instead of polling a dead procedure.
-		if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
-			klog.Errorf("Failed to update drain status after drain error: %s", perr)
+		// reconcile resubmits a fresh migrate instead of polling a dead procedure.
+		if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
+			klog.Errorf("Failed to update migrate status after migrate error: %s", perr)
 		}
 		return err
 	}
 
-	if err := d.persistDrainStatus(ctx, cluster, tracker); err != nil {
+	if err := d.persistMigrateStatus(ctx, cluster, tracker); err != nil {
 		return err
 	}
 
-	if !drained {
-		return d.persistMigrateRegion(ctx, cluster, deployer.ErrDrainInProgress)
+	if !migrated {
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
-	// Drained: the builder lowers the partition from the rotation state so the
+	// Migrated: the builder lowers the partition from the rotation state so the
 	// current pod is restarted.
 	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseUpgrade
 	return d.persistMigrateRegion(ctx, cluster, nil)
@@ -976,7 +976,7 @@ func (d *DatanodeDeployer) rotateUpgradeFormalNode(ctx context.Context, cluster 
 		return deployer.ErrSyncNotReady
 	}
 
-	// Mark the upgraded node schedulable so the next node can drain into it.
+	// Mark the upgraded node schedulable so the next node can migrate into it.
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
 	if err := d.markDatanodeSchedulable(ctx, cluster, nodeID); err != nil {
 		return err
@@ -987,13 +987,13 @@ func (d *DatanodeDeployer) rotateUpgradeFormalNode(ctx context.Context, cluster 
 	} else {
 		ru.Ordinal--
 	}
-	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseDrain
+	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseMigrate
 	return d.persistMigrateRegion(ctx, cluster, nil)
 }
 
-// rotateDrainTempGroup drains the temp group to the last formal node and finishes
+// rotateMigrateTempGroup migrates the temp group to the last formal node and finishes
 // the rotation.
-func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
+func (d *DatanodeDeployer) rotateMigrateTempGroup(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
 	tempNodeID, err := d.tempDatanodeNodeID(cluster)
 	if err != nil {
 		return err
@@ -1001,33 +1001,33 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 
 	target := common.DatanodeNodeID(0, groupID, startNodeID)
 	metaURL := common.GetMetaHTTPServiceURL(cluster)
-	tracker := d.getDrainTracker(cluster)
-	tracker.reset(cluster.Status.Datanode.Draining, []uint64{tempNodeID})
+	tracker := d.getMigrateTracker(cluster)
+	tracker.reset(cluster.Status.Datanode.Migrating, []uint64{tempNodeID})
 
-	drained, err := d.drainNode(ctx, cluster, metaURL, tracker, tempNodeID, &target)
-	if stderrors.Is(err, common.ErrDatanodeDrainUnsupported) {
-		d.markDrainUnsupported(cluster)
+	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, tempNodeID, &target)
+	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+		d.markMigrateUnsupported(cluster)
 		return nil
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
-		// reconcile resubmits a fresh temp drain instead of polling a dead
+		// reconcile resubmits a fresh temp migrate instead of polling a dead
 		// procedure.
-		if perr := d.persistDrainStatus(ctx, cluster, tracker); perr != nil {
-			klog.Errorf("Failed to update drain status after drain error: %s", perr)
+		if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
+			klog.Errorf("Failed to update migrate status after migrate error: %s", perr)
 		}
 		return err
 	}
 
-	if err := d.persistDrainStatus(ctx, cluster, tracker); err != nil {
+	if err := d.persistMigrateStatus(ctx, cluster, tracker); err != nil {
 		return err
 	}
 
-	if !drained {
-		return d.persistMigrateRegion(ctx, cluster, deployer.ErrDrainInProgress)
+	if !migrated {
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
-	// The temp node has been drained. Move to the cleanup phase and keep
+	// The temp node has been migrated. Move to the cleanup phase and keep
 	// MigrateRegion non-nil until deleteTempGroup succeeds, so a transient
 	// deletion failure is retried on the next reconcile.
 	ru := cluster.Status.Datanode.MigrateRegion
@@ -1036,7 +1036,7 @@ func (d *DatanodeDeployer) rotateDrainTempGroup(ctx context.Context, cluster *v1
 }
 
 // rotateTempGroupFinish finishes the Rotate rolling upgrade once the temp node
-// has been drained: it deletes the temp group resources and then clears the
+// has been migrated: it deletes the temp group resources and then clears the
 // rolling upgrade status. The cleanup phase is persisted so deletion failures
 // are retried.
 func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID int32) error {
@@ -1046,13 +1046,13 @@ func (d *DatanodeDeployer) rotateTempGroupFinish(ctx context.Context, cluster *v
 			return err
 		}
 		cluster.Status.Datanode.MigrateRegion = nil
-		cluster.Status.Datanode.Draining = nil
-		cluster.Status.Datanode.DrainFailures = 0
-		cluster.Status.Datanode.DrainRetryAt = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
 		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 
-	return d.rotateDrainTempGroup(ctx, cluster, groupID, startNodeID)
+	return d.rotateMigrateTempGroup(ctx, cluster, groupID, startNodeID)
 }
 
 // deleteTempGroup deletes the auto-generated temp datanode group resources after
@@ -1086,8 +1086,8 @@ func (d *DatanodeDeployer) deleteTempGroup(ctx context.Context, cluster *v1alpha
 	return nil
 }
 
-// rotateTargetNodeID returns the drain target for the given formal ordinal. The
-// highest ordinal drains to the temp group; every other ordinal drains to the
+// rotateTargetNodeID returns the migrate target for the given formal ordinal. The
+// highest ordinal migrates to the temp group; every other ordinal migrates to the
 // next, already-upgraded, formal node.
 func (d *DatanodeDeployer) rotateTargetNodeID(cluster *v1alpha1.GreptimeDBCluster, ordinal, replicas, groupID, startNodeID int32) (*uint64, error) {
 	if ordinal == replicas-1 {
@@ -1134,7 +1134,7 @@ func (d *DatanodeDeployer) isPodUpgraded(ctx context.Context, sts *appsv1.Statef
 
 // migrateRegionPartition returns the StatefulSet partition for a rolling
 // upgrade (Scatter or Rotate), or nil when no rolling upgrade is in progress.
-// During the Drain phase the current pod is kept from updating (partition =
+// During the Migrate phase the current pod is kept from updating (partition =
 // ordinal+1); during the Upgrade phase the current pod is being restarted
 // (partition = ordinal).
 func migrateRegionPartition(cluster *v1alpha1.GreptimeDBCluster) *int32 {
@@ -1146,7 +1146,7 @@ func migrateRegionPartition(cluster *v1alpha1.GreptimeDBCluster) *int32 {
 		// The temp group phase: the formal StatefulSet is fully upgraded.
 		return ptr.To(int32(0))
 	}
-	if ru.Phase == v1alpha1.DatanodeMigrateRegionPhasePrepareTemp || ru.Phase == v1alpha1.DatanodeMigrateRegionPhaseDrain {
+	if ru.Phase == v1alpha1.DatanodeMigrateRegionPhasePrepareTemp || ru.Phase == v1alpha1.DatanodeMigrateRegionPhaseMigrate {
 		return ptr.To(ru.Ordinal + 1)
 	}
 	return ptr.To(ru.Ordinal)
@@ -1163,9 +1163,9 @@ func (d *DatanodeDeployer) persistMigrateRegion(ctx context.Context, cluster *v1
 }
 
 // markScaleUpPodsSchedulable restores scheduling for datanodes whose ordinals fall
-// in [oldReplicas, newReplicas), removing any fence left by a previous drain.
+// in [oldReplicas, newReplicas), removing any fence left by a previous migrate.
 func (d *DatanodeDeployer) markScaleUpPodsSchedulable(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, oldReplicas, newReplicas int32) error {
-	if d.isDrainUnsupported(cluster) {
+	if d.isMigrateUnsupported(cluster) {
 		return nil
 	}
 
@@ -1182,35 +1182,35 @@ func (d *DatanodeDeployer) markScaleUpPodsSchedulable(ctx context.Context, clust
 		klog.Infof("Marked datanode %d schedulable after scale-up", nodeID)
 	}
 
-	// Scaling up aborts any in-flight scale-down drain: the nodes being added
-	// back must not remain fenced. Clear the stale drain state.
-	return d.clearDrainState(ctx, cluster)
+	// Scaling up aborts any in-flight scale-down migrate: the nodes being added
+	// back must not remain fenced. Clear the stale migrate state.
+	return d.clearMigrateState(ctx, cluster)
 }
 
-// clearDrainState drops the in-memory tracker and persisted Draining status for
+// clearMigrateState drops the in-memory tracker and persisted Migrating status for
 // the cluster.
-func (d *DatanodeDeployer) clearDrainState(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
-	tracker := d.getDrainTracker(cluster)
+func (d *DatanodeDeployer) clearMigrateState(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
+	tracker := d.getMigrateTracker(cluster)
 	tracker.reset(nil, nil)
 
-	// Check the persisted status rather than the in-memory one: clearDrainMarker
+	// Check the persisted status rather than the in-memory one: clearMigrateMarker
 	// may have already removed the last Done marker in memory without persisting
 	// it, so the in-memory list can be empty while the status still carries a
 	// stale marker. Clearing must not be skipped in that case, otherwise a later
-	// scale-down trusts the stale marker and skips the drain.
+	// scale-down trusts the stale marker and skips the migrate.
 	latest := new(v1alpha1.GreptimeDBCluster)
 	if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), latest); err != nil {
 		return err
 	}
-	if len(latest.Status.Datanode.Draining) == 0 && latest.Status.Datanode.DrainFailures == 0 && latest.Status.Datanode.DrainRetryAt == nil {
+	if len(latest.Status.Datanode.Migrating) == 0 && latest.Status.Datanode.MigrateFailures == 0 && latest.Status.Datanode.MigrateRetryAt == nil {
 		return nil
 	}
 
-	cluster.Status.Datanode.Draining = nil
-	cluster.Status.Datanode.DrainFailures = 0
-	cluster.Status.Datanode.DrainRetryAt = nil
+	cluster.Status.Datanode.Migrating = nil
+	cluster.Status.Datanode.MigrateFailures = 0
+	cluster.Status.Datanode.MigrateRetryAt = nil
 	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-		klog.Errorf("Failed to clear drain status: %s", err)
+		klog.Errorf("Failed to clear migrate status: %s", err)
 		return err
 	}
 	return nil
@@ -1301,7 +1301,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 	if ru == nil || ru.Phase == v1alpha1.DatanodeMigrateRegionPhaseCleanup {
 		return nil
 	}
-	// Use the same policy decision as the drain dispatch so the temp group stays
+	// Use the same policy decision as the migrate dispatch so the temp group stays
 	// available to an active rotation even if the spec policy was changed
 	// mid-rollout, and a legacy Scatter rollout never generates one.
 	if migrateRegionPolicy(dn, ru) != v1alpha1.MigrateRegionPolicyRotate {
@@ -1345,7 +1345,7 @@ func autoTempGroupSpec(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.DatanodeSp
 }
 
 // tempDatanodeNodeID returns the node ID of the first datanode in the
-// auto-generated temp group, used as the drain target for the Rotate policy.
+// auto-generated temp group, used as the migrate target for the Rotate policy.
 func (d *DatanodeDeployer) tempDatanodeNodeID(cluster *v1alpha1.GreptimeDBCluster) (uint64, error) {
 	if autoTempGroupSpec(cluster) == nil {
 		return 0, fmt.Errorf("no temp datanode group configured")
@@ -1649,7 +1649,7 @@ func (b *datanodeBuilder) BuildStatefulSet() deployer.Builder {
 	}
 
 	// datanodeSpecGroups returns the auto-generated temp group first so the
-	// formal StatefulSet's Apply (which runs the Rotate drain orchestration and
+	// formal StatefulSet's Apply (which runs the Rotate migrate orchestration and
 	// waits for the temp group to be ready) never deadlocks on the first
 	// reconcile.
 	for _, group := range datanodeSpecGroups(b.Cluster) {

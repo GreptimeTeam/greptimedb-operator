@@ -32,18 +32,18 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/tests/e2e/helper"
 )
 
-// runDrainMigrateRegion creates a cluster with datanode draining enabled, writes
+// runMigrateRegion creates a cluster with datanode migrating enabled, writes
 // a partitioned table, triggers a rolling update by changing the pod template
 // annotation, and verifies the data survives. When verifyTempGroup is true, it
 // also checks that the auto-generated temp group is created during the Rotate
 // rolling upgrade and deleted after it completes.
-func runDrainMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, verifyTempGroup bool) {
+func runMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, verifyTempGroup bool) {
 	const (
-		testSQLFile = "./testdata/sql/cluster/drain.sql"
-		verifySQL   = "./testdata/sql/cluster/drain_verify.sql"
+		testSQLFile = "./testdata/sql/cluster/migrate.sql"
+		verifySQL   = "./testdata/sql/cluster/migrate_verify.sql"
 	)
 
-	By(fmt.Sprintf("greptimecluster drain rolling upgrade test with CR file %s", crFile))
+	By(fmt.Sprintf("greptimecluster migrate rolling upgrade test with CR file %s", crFile))
 
 	testCluster := new(greptimev1alpha1.GreptimeDBCluster)
 	err := h.LoadCR(crFile, testCluster)
@@ -134,9 +134,9 @@ func runDrainMigrateRegion(ctx context.Context, h *helper.Helper, crFile string,
 	err = h.RunSQLTest(ctx, frontendAddr, verifySQL)
 	Expect(err).NotTo(HaveOccurred(), "failed to run verify sql test")
 
-	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM drain_table")
-	Expect(err).NotTo(HaveOccurred(), "failed to query drain_table count")
-	Expect(count).To(Equal(9), "drain_table should have the 8 seeded rows plus the one inserted by the verify script")
+	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM migrate_table")
+	Expect(err).NotTo(HaveOccurred(), "failed to query migrate_table count")
+	Expect(count).To(Equal(9), "migrate_table should have the 8 seeded rows plus the one inserted by the verify script")
 
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()
@@ -149,14 +149,14 @@ func runDrainMigrateRegion(ctx context.Context, h *helper.Helper, crFile string,
 	}, helper.DefaultTimeout, time.Second).Should(HaveOccurred())
 }
 
-// TestDrainScatterMigrateRegion tests the Scatter drain policy during a rolling
+// TestMigrateRegionScatter tests the Scatter migrate policy during a rolling
 // upgrade.
-func TestDrainScatterMigrateRegion(ctx context.Context, h *helper.Helper) {
-	runDrainMigrateRegion(ctx, h, "./testdata/resources/cluster/drain-scatter-roll/cluster.yaml", false)
+func TestMigrateRegionScatter(ctx context.Context, h *helper.Helper) {
+	runMigrateRegion(ctx, h, "./testdata/resources/cluster/migrate-scatter-roll/cluster.yaml", false)
 }
 
-// TestDrainRotateMigrateRegion tests the Rotate drain policy during a rolling
+// TestMigrateRegionRotate tests the Rotate migrate policy during a rolling
 // upgrade.
-func TestDrainRotateMigrateRegion(ctx context.Context, h *helper.Helper) {
-	runDrainMigrateRegion(ctx, h, "./testdata/resources/cluster/drain-rotate-roll/cluster.yaml", true)
+func TestMigrateRegionRotate(ctx context.Context, h *helper.Helper) {
+	runMigrateRegion(ctx, h, "./testdata/resources/cluster/migrate-rotate-roll/cluster.yaml", true)
 }

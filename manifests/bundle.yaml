@@ -35,8 +35,8 @@ spec:
     - jsonPath: .status.flownode.readyReplicas
       name: FLOWNODE
       type: integer
-    - jsonPath: .status.datanode.draining[*].nodeId
-      name: DRAINING
+    - jsonPath: .status.datanode.migrating[*].nodeId
+      name: MIGRATING
       type: string
     - jsonPath: .status.clusterPhase
       name: PHASE
@@ -36199,13 +36199,25 @@ spec:
                 type: array
               datanode:
                 properties:
-                  drainFailures:
+                  migrateFailures:
                     format: int32
                     type: integer
-                  drainRetryAt:
+                  migrateRegion:
+                    properties:
+                      ordinal:
+                        format: int32
+                        type: integer
+                      phase:
+                        type: string
+                      policy:
+                        type: string
+                    required:
+                    - ordinal
+                    type: object
+                  migrateRetryAt:
                     format: date-time
                     type: string
-                  draining:
+                  migrating:
                     items:
                       properties:
                         nodeId:
@@ -36219,18 +36231,6 @@ spec:
                       - nodeId
                       type: object
                     type: array
-                  migrateRegion:
-                    properties:
-                      ordinal:
-                        format: int32
-                        type: integer
-                      phase:
-                        type: string
-                      policy:
-                        type: string
-                    required:
-                    - ordinal
-                    type: object
                   readyReplicas:
                     format: int32
                     type: integer

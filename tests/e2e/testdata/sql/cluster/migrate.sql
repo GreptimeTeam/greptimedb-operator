@@ -1,4 +1,4 @@
-CREATE TABLE drain_table (
+CREATE TABLE migrate_table (
   a INT PRIMARY KEY,
   b STRING,
   ts TIMESTAMP TIME INDEX,
@@ -9,7 +9,7 @@ PARTITION ON COLUMNS (a) (
   a >= 2000
 );
 
-INSERT INTO drain_table VALUES
+INSERT INTO migrate_table VALUES
     (100, 'a', 1),
     (200, 'b', 2),
     (1100, 'c', 3),

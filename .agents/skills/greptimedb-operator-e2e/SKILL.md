@@ -52,8 +52,8 @@ directly. The GreptimeDB image is hardcoded as `GREPTIMEDB_IMAGE` inside
 When the cluster is already up (the slow part is the setup), run the ginkgo
 suite directly with a focus regex. List the top-level specs with
 `-ginkgo.dry-run -ginkgo.v` and check the spec name before writing a focus
-regex (a focus of just `drain rolling upgrade` matches nothing — the policy
-sits between `drain` and `rolling`).
+regex (a focus of just `migrate region` matches nothing — the policy
+sits between `region` and `during`).
 
 The suite's Go client reads `~/.kube/config`, but its `CleanEtcdData` and
 `PortForward` helpers shell out to `kubectl` without `--kubeconfig`, so they
@@ -64,7 +64,7 @@ same shell, so every `kubectl` call targets the kind cluster:
 export KUBECONFIG="$HOME/.kube/config"
 [ "$(kubectl config current-context)" = "kind-${E2E_CLUSTER_NAME:-greptimedb-operator-e2e}" ] || exit 1
 
-go test -v ./tests/e2e/... -ginkgo.focus 'drain (scatter|rotate) rolling upgrade'
+go test -v ./tests/e2e/... -ginkgo.focus 'migrate region (scatter|rotate)'
 ```
 
 ## 4. Diagnose a failure
@@ -102,7 +102,7 @@ kubectl rollout status deployment/greptimedb-operator -n greptimedb-admin --time
 ```
 
 Then, in separate terminals, run the host operator and port-forward the metasrv
-so drain calls reach it:
+so migrate calls reach it:
 
 ```bash
 GREPTIMEDB_META_HTTP_SERVICE_URL=http://127.0.0.1:4000 make run

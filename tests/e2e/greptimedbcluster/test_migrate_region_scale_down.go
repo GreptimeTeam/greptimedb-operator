@@ -32,17 +32,17 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/tests/e2e/helper"
 )
 
-// TestDrainScaleDown creates a cluster with datanode draining enabled, writes a
+// TestMigrateRegionScaleDown creates a cluster with datanode migrating enabled, writes a
 // partitioned table, scales the datanode down from 3 replicas to 1, and verifies
-// that the drain status is populated while the scale-down waits for leader
+// that the migrate status is populated while the scale-down waits for leader
 // regions to migrate and is cleared afterwards, and that the data survives.
-func TestDrainScaleDown(ctx context.Context, h *helper.Helper) {
+func TestMigrateRegionScaleDown(ctx context.Context, h *helper.Helper) {
 	const (
-		testSQLFile = "./testdata/sql/cluster/drain.sql"
-		crFile      = "./testdata/resources/cluster/drain-scale-down/cluster.yaml"
+		testSQLFile = "./testdata/sql/cluster/migrate.sql"
+		crFile      = "./testdata/resources/cluster/migrate-scale-down/cluster.yaml"
 	)
 
-	By("greptimecluster drain scale-down test")
+	By("greptimecluster migrate scale-down test")
 
 	testCluster := new(greptimev1alpha1.GreptimeDBCluster)
 	err := h.LoadCR(crFile, testCluster)
@@ -91,15 +91,15 @@ func TestDrainScaleDown(ctx context.Context, h *helper.Helper) {
 	})
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster replicas")
 
-	By("Check that draining is populated while the scale-down is in progress")
+	By("Check that migrating is populated while the scale-down is in progress")
 	Eventually(func() int {
 		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
 			return -1
 		}
-		return len(testCluster.Status.Datanode.Draining)
-	}, 5*time.Minute, time.Second).Should(BeNumerically(">", 0), "expected draining status to be populated during scale-down")
+		return len(testCluster.Status.Datanode.Migrating)
+	}, 5*time.Minute, time.Second).Should(BeNumerically(">", 0), "expected migrating status to be populated during scale-down")
 
-	By("Wait for the scale-down to complete and the drain status to be cleared")
+	By("Wait for the scale-down to complete and the migrate status to be cleared")
 	Eventually(func() error {
 		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
 			return err
@@ -107,8 +107,8 @@ func TestDrainScaleDown(ctx context.Context, h *helper.Helper) {
 		if testCluster.Status.Datanode.Replicas != 1 || testCluster.Status.Datanode.ReadyReplicas != 1 {
 			return fmt.Errorf("datanode is not scaled down yet: replicas=%d ready=%d", testCluster.Status.Datanode.Replicas, testCluster.Status.Datanode.ReadyReplicas)
 		}
-		if len(testCluster.Status.Datanode.Draining) != 0 {
-			return fmt.Errorf("drain status should be cleared after scale-down")
+		if len(testCluster.Status.Datanode.Migrating) != 0 {
+			return fmt.Errorf("migrate status should be cleared after scale-down")
 		}
 		if testCluster.Status.ClusterPhase != greptimev1alpha1.PhaseRunning {
 			return fmt.Errorf("cluster is not running")
@@ -117,9 +117,9 @@ func TestDrainScaleDown(ctx context.Context, h *helper.Helper) {
 	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
 
 	By("Verify the data is still readable after the scale-down")
-	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM drain_table")
-	Expect(err).NotTo(HaveOccurred(), "failed to query drain_table count")
-	Expect(count).To(Equal(8), "drain_table should still have the 8 seeded rows after scale-down")
+	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM migrate_table")
+	Expect(err).NotTo(HaveOccurred(), "failed to query migrate_table count")
+	Expect(count).To(Equal(8), "migrate_table should still have the 8 seeded rows after scale-down")
 
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()

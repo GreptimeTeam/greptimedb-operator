@@ -39,7 +39,7 @@ const (
 	greptimeDBErrCodeHeader = "x-greptime-err-code"
 
 	// greptimeDBErrCodeIllegalState matches common_error::StatusCode::IllegalState (1006),
-	// which metasrv returns when a datanode drain is already running.
+	// which metasrv returns when a datanode migrate is already running.
 	greptimeDBErrCodeIllegalState = "1006"
 
 	// greptimeDBErrCodeIllegalStateValue is the numeric form of
@@ -52,7 +52,7 @@ const (
 	// exists (it was garbage-collected after finishing or failing).
 	greptimeDBErrCodeInvalidArguments uint32 = 1004
 
-	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Drains can
+	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Migrates can
 	// run for minutes, but a single HTTP call must not hang forever.
 	metaHTTPServiceTimeout = 30 * time.Second
 
@@ -72,29 +72,29 @@ const (
 )
 
 var (
-	// ErrDatanodeDrainRunning indicates metasrv rejected the submission because a
-	// drain for the same datanode is already running.
-	ErrDatanodeDrainRunning = errors.New("datanode drain is already running")
+	// ErrDatanodeMigrateRunning indicates metasrv rejected the submission because a
+	// migrate for the same datanode is already running.
+	ErrDatanodeMigrateRunning = errors.New("datanode migrate is already running")
 
-	// ErrDatanodeDrainUnsupported indicates the metasrv does not expose the drain API,
+	// ErrDatanodeMigrateUnsupported indicates the metasrv does not expose the migrate API,
 	// e.g. on GreptimeDB versions older than v1.4.0.
-	ErrDatanodeDrainUnsupported = errors.New("metasrv does not support datanode drain")
+	ErrDatanodeMigrateUnsupported = errors.New("metasrv does not support datanode migrate")
 
-	// ErrDatanodeDrainFailed indicates the metasrv drain procedure ended in a
+	// ErrDatanodeMigrateFailed indicates the metasrv migrate procedure ended in a
 	// terminal failure state (Failed or Poisoned) and must be resubmitted.
-	ErrDatanodeDrainFailed = errors.New("datanode drain procedure failed")
+	ErrDatanodeMigrateFailed = errors.New("datanode migrate procedure failed")
 
-	// ErrDatanodeDrainRejected indicates metasrv rejected the request with a
+	// ErrDatanodeMigrateRejected indicates metasrv rejected the request with a
 	// permanent 4xx error (e.g. 400 bad request, 403 forbidden). Retrying will
 	// not help, so the error is surfaced instead of being classified as a
 	// transient failure.
-	ErrDatanodeDrainRejected = errors.New("metasrv rejected the drain request")
+	ErrDatanodeMigrateRejected = errors.New("metasrv rejected the migrate request")
 
-	// ErrDatanodeDrainProcedureNotFound indicates metasrv no longer knows the
+	// ErrDatanodeMigrateProcedureNotFound indicates metasrv no longer knows the
 	// procedure being polled (it was garbage-collected after it finished or
 	// failed). The caller must drop the tracked procedure and resubmit a fresh
-	// drain instead of polling a dead procedure forever.
-	ErrDatanodeDrainProcedureNotFound = errors.New("datanode drain procedure not found")
+	// migrate instead of polling a dead procedure forever.
+	ErrDatanodeMigrateProcedureNotFound = errors.New("datanode migrate procedure not found")
 
 	// metaHTTPClient is shared by every metasrv admin API call. It carries a
 	// timeout so a stuck request cannot block a reconcile forever.
@@ -115,66 +115,66 @@ var (
 	metaHTTPRetryDelay = time.Second
 )
 
-// DrainErrorClass classifies a drain error so callers can choose a retry policy.
-type DrainErrorClass int
+// MigrateErrorClass classifies a migrate error so callers can choose a retry policy.
+type MigrateErrorClass int
 
 const (
-	// DrainErrorNone means the error is not a drain error.
-	DrainErrorNone DrainErrorClass = iota
-	// DrainErrorTransient is a transport error or a transient metasrv rejection
+	// MigrateErrorNone means the error is not a migrate error.
+	MigrateErrorNone MigrateErrorClass = iota
+	// MigrateErrorTransient is a transport error or a transient metasrv rejection
 	// (e.g. the not-leader 500); it is safe to retry soon.
-	DrainErrorTransient
-	// DrainErrorFailed is a terminal procedure failure (Failed/Poisoned); the
-	// drain must be resubmitted and should back off longer.
-	DrainErrorFailed
-	// DrainErrorRunning means a drain is already in flight for the same node.
-	DrainErrorRunning
-	// DrainErrorUnsupported means the metasrv does not expose the drain API.
-	DrainErrorUnsupported
-	// DrainErrorRejected is a permanent metasrv rejection (a 4xx response other
+	MigrateErrorTransient
+	// MigrateErrorFailed is a terminal procedure failure (Failed/Poisoned); the
+	// migrate must be resubmitted and should back off longer.
+	MigrateErrorFailed
+	// MigrateErrorRunning means a migrate is already in flight for the same node.
+	MigrateErrorRunning
+	// MigrateErrorUnsupported means the metasrv does not expose the migrate API.
+	MigrateErrorUnsupported
+	// MigrateErrorRejected is a permanent metasrv rejection (a 4xx response other
 	// than 404/1006); it should be surfaced rather than retried.
-	DrainErrorRejected
+	MigrateErrorRejected
 )
 
-// ClassifyDrainError reports the class of a drain error. Errors that do not
-// match a drain sentinel are treated as transient, which is safe at the metasrv
+// ClassifyMigrateError reports the class of a migrate error. Errors that do not
+// match a migrate sentinel are treated as transient, which is safe at the metasrv
 // interaction points where this helper is used (the only non-sentinel errors
 // there are transport failures and residual metasrv 5xx responses).
-func ClassifyDrainError(err error) DrainErrorClass {
+func ClassifyMigrateError(err error) MigrateErrorClass {
 	switch {
 	case err == nil:
-		return DrainErrorNone
-	case errors.Is(err, ErrDatanodeDrainUnsupported):
-		return DrainErrorUnsupported
-	case errors.Is(err, ErrDatanodeDrainRunning):
-		return DrainErrorRunning
-	case errors.Is(err, ErrDatanodeDrainFailed):
-		return DrainErrorFailed
-	case errors.Is(err, ErrDatanodeDrainRejected):
-		return DrainErrorRejected
+		return MigrateErrorNone
+	case errors.Is(err, ErrDatanodeMigrateUnsupported):
+		return MigrateErrorUnsupported
+	case errors.Is(err, ErrDatanodeMigrateRunning):
+		return MigrateErrorRunning
+	case errors.Is(err, ErrDatanodeMigrateFailed):
+		return MigrateErrorFailed
+	case errors.Is(err, ErrDatanodeMigrateRejected):
+		return MigrateErrorRejected
 	default:
-		return DrainErrorTransient
+		return MigrateErrorTransient
 	}
 }
 
-// Base delays and caps for the two drain retry policies. Transient errors (a
+// Base delays and caps for the two migrate retry policies. Transient errors (a
 // network blip or a residual not-leader 5xx) recover quickly and get a short
 // backoff; a terminal procedure failure is likely to repeat on resubmit, so it
 // starts at 30s and grows to 5m to avoid hammering metasrv.
 const (
-	DrainRetryTransientBase = time.Second
-	DrainRetryTransientCap  = 30 * time.Second
-	DrainRetryFailedBase    = 30 * time.Second
-	DrainRetryFailedCap     = 5 * time.Minute
+	MigrateRetryTransientBase = time.Second
+	MigrateRetryTransientCap  = 30 * time.Second
+	MigrateRetryFailedBase    = 30 * time.Second
+	MigrateRetryFailedCap     = 5 * time.Minute
 )
 
-// DrainRetryDelay computes the exponential backoff delay for a drain failure
+// MigrateRetryDelay computes the exponential backoff delay for a migrate failure
 // class given the number of consecutive failures. failures is 1-based: one
 // failure yields the base delay, two yields 2x, and so on up to the cap.
-func DrainRetryDelay(failures int32, class DrainErrorClass) time.Duration {
-	base, cap := DrainRetryTransientBase, DrainRetryTransientCap
-	if class == DrainErrorFailed {
-		base, cap = DrainRetryFailedBase, DrainRetryFailedCap
+func MigrateRetryDelay(failures int32, class MigrateErrorClass) time.Duration {
+	base, cap := MigrateRetryTransientBase, MigrateRetryTransientCap
+	if class == MigrateErrorFailed {
+		base, cap = MigrateRetryFailedBase, MigrateRetryFailedCap
 	}
 
 	if failures < 1 {
@@ -204,14 +204,14 @@ func DatanodeNodeID(ordinal, groupID, startNodeID int32) uint64 {
 	return uint64(startNodeID) + uint64(ordinal)
 }
 
-type drainDatanodeRequest struct {
+type migrateDatanodeRequest struct {
 	NodeID       uint64  `json:"node_id"`
 	TargetNodeID *uint64 `json:"target_node_id,omitempty"`
 	Parallelism  *int    `json:"parallelism,omitempty"`
 	Strategy     string  `json:"strategy,omitempty"`
 }
 
-type drainDatanodeResponse struct {
+type migrateDatanodeResponse struct {
 	ProcedureID string `json:"procedure_id"`
 }
 
@@ -235,7 +235,7 @@ type metasrvErrorBody struct {
 	Error string `json:"error"`
 }
 
-// httpResponse is the parts of an HTTP response the drain client needs after the
+// httpResponse is the parts of an HTTP response the migrate client needs after the
 // body has been fully read and closed.
 type httpResponse struct {
 	statusCode int
@@ -259,21 +259,21 @@ func hasIllegalStateCode(resp httpResponse) bool {
 	return json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeIllegalStateValue
 }
 
-// SubmitDatanodeDrain submits an asynchronous drain for the datanode identified by
-// nodeID and returns the procedure ID to poll. The drain fences the datanode and
+// SubmitDatanodeMigrate submits an asynchronous migrate for the datanode identified by
+// nodeID and returns the procedure ID to poll. The migrate fences the datanode and
 // migrates every leader region off it. If targetNodeID is non-nil, metasrv pins
 // the migrated leader regions to that datanode instead of scattering them.
-func SubmitDatanodeDrain(ctx context.Context, metaHTTPServiceURL string, nodeID uint64, targetNodeID *uint64) (string, error) {
-	resp, err := postJSON(ctx, metaHTTPServiceURL, datanodeDrainEndpoint, drainDatanodeRequest{NodeID: nodeID, TargetNodeID: targetNodeID})
+func SubmitDatanodeMigrate(ctx context.Context, metaHTTPServiceURL string, nodeID uint64, targetNodeID *uint64) (string, error) {
+	resp, err := postJSON(ctx, metaHTTPServiceURL, datanodeDrainEndpoint, migrateDatanodeRequest{NodeID: nodeID, TargetNodeID: targetNodeID})
 	if err != nil {
 		return "", err
 	}
 
 	if resp.statusCode != http.StatusOK {
-		return "", metasrvErrorFromResponse(resp, "drain datanode")
+		return "", metasrvErrorFromResponse(resp, "migrate datanode")
 	}
 
-	var result drainDatanodeResponse
+	var result migrateDatanodeResponse
 	if err := json.Unmarshal(resp.body, &result); err != nil {
 		return "", err
 	}
@@ -291,7 +291,7 @@ func ProcedureStatus(ctx context.Context, metaHTTPServiceURL, procedureID string
 
 	if resp.statusCode != http.StatusOK {
 		if isProcedureNotFound(resp) {
-			return "", "", fmt.Errorf("%w: %s", ErrDatanodeDrainProcedureNotFound, procedureID)
+			return "", "", fmt.Errorf("%w: %s", ErrDatanodeMigrateProcedureNotFound, procedureID)
 		}
 		return "", "", metasrvErrorFromResponse(resp, "query procedure status")
 	}
@@ -311,7 +311,7 @@ func isProcedureNotFound(resp *httpResponse) bool {
 }
 
 // MarkDatanodeSchedulable restores scheduling for the datanode identified by nodeID,
-// removing the fence written by a previous drain.
+// removing the fence written by a previous migrate.
 func MarkDatanodeSchedulable(ctx context.Context, metaHTTPServiceURL string, nodeID uint64) error {
 	resp, err := postJSON(ctx, metaHTTPServiceURL, datanodeMarkSchedulable, datanodeRequest{NodeID: nodeID})
 	if err != nil {
@@ -444,7 +444,7 @@ func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Re
 // metasrv failure worth retrying. With HA metasrv (meta.replicas > 1), every
 // admin handler first ensures the request is served by the leader and returns
 // 500 "not leader" otherwise, so a call to the meta ClusterIP service fails
-// until it lands on the leader. Business rejections (404 unsupported, 1006 drain
+// until it lands on the leader. Business rejections (404 unsupported, 1006 migrate
 // already running) are not retried.
 func isRetryableMetasrvError(resp httpResponse) bool {
 	if resp.statusCode < 500 || resp.statusCode > 599 {
@@ -452,7 +452,7 @@ func isRetryableMetasrvError(resp httpResponse) bool {
 	}
 
 	// metasrv returns IllegalState (1006) for both "not leader" (a transient
-	// rejection from an HA metasrv follower) and "drain already running" (a
+	// rejection from an HA metasrv follower) and "migrate already running" (a
 	// business rejection). Only the latter should stop the in-place retry;
 	// "not leader" is safe to retry until a request lands on the leader.
 	if hasIllegalStateCode(resp) && !isNotLeaderError(resp.body) {
@@ -462,20 +462,20 @@ func isRetryableMetasrvError(resp httpResponse) bool {
 }
 
 func metasrvErrorFromResponse(resp *httpResponse, action string) error {
-	// The drain endpoints do not exist before GreptimeDB v1.4.0.
+	// The migrate endpoints do not exist before GreptimeDB v1.4.0.
 	if resp.statusCode == http.StatusNotFound {
-		return fmt.Errorf("%w: %s (status %d)", ErrDatanodeDrainUnsupported, action, resp.statusCode)
+		return fmt.Errorf("%w: %s (status %d)", ErrDatanodeMigrateUnsupported, action, resp.statusCode)
 	}
 
 	var body metasrvErrorBody
 	hasBody := json.Unmarshal(resp.body, &body) == nil
 
-	// metasrv returns IllegalState (1006) when a drain is already running. The
+	// metasrv returns IllegalState (1006) when a migrate is already running. The
 	// code may arrive as a header or in the JSON body. It also returns 1006 for
 	// the transient "not leader" rejection from an HA metasrv follower, so only
-	// classify as "drain already running" when the message is not "not leader".
+	// classify as "migrate already running" when the message is not "not leader".
 	if hasIllegalStateCode(*resp) && !isNotLeaderError(resp.body) {
-		return fmt.Errorf("%w: %s", ErrDatanodeDrainRunning, action)
+		return fmt.Errorf("%w: %s", ErrDatanodeMigrateRunning, action)
 	}
 
 	msg := ""
@@ -495,7 +495,7 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 	// Requests are retryable and stay on the transient path below.
 	if resp.statusCode >= http.StatusBadRequest && resp.statusCode < http.StatusInternalServerError &&
 		resp.statusCode != http.StatusRequestTimeout && resp.statusCode != http.StatusTooManyRequests {
-		return fmt.Errorf("%w: %s failed with status %d: %s", ErrDatanodeDrainRejected, action, resp.statusCode, msg)
+		return fmt.Errorf("%w: %s failed with status %d: %s", ErrDatanodeMigrateRejected, action, resp.statusCode, msg)
 	}
 
 	return fmt.Errorf("%s failed with status %d: %s", action, resp.statusCode, msg)

@@ -438,7 +438,7 @@ func (in *FrontendSpec) GetAuditLog() *AuditLogSpec {
 type MigrateRegionPolicy string
 
 const (
-	// MigrateRegionPolicyScatter submits the drain without a pinned target, so
+	// MigrateRegionPolicyScatter submits the migrate without a pinned target, so
 	// metasrv decides where to place the migrated regions.
 	MigrateRegionPolicyScatter MigrateRegionPolicy = "scatter"
 
@@ -459,8 +459,8 @@ type MigrateRegionBeforeTerminationSpec struct {
 
 	// Policy defines how leader regions are placed when migrating. Rotate
 	// (default) pins regions to the temp datanode group for a rolling upgrade;
-	// Scatter submits the drain without a pinned target and lets metasrv decide
-	// the destination. Rotate deletes the temp group after draining its leaders,
+	// Scatter submits the migrate without a pinned target and lets metasrv decide
+	// the destination. Rotate deletes the temp group after migrating its leaders,
 	// so cleaning up the temp group's follower replicas requires
 	// meta.enableRegionFailover.
 	// +kubebuilder:validation:Enum=scatter;rotate
@@ -1125,16 +1125,16 @@ type MetaStatus struct {
 	MaintenanceMode bool `json:"maintenanceMode"`
 }
 
-// DatanodeDrainStatus is the status of draining a datanode.
-type DatanodeDrainStatus struct {
-	// NodeID is the GreptimeDB datanode node ID being drained.
+// DatanodeMigrateStatus is the status of migrating a datanode.
+type DatanodeMigrateStatus struct {
+	// NodeID is the GreptimeDB datanode node ID being migrated.
 	NodeID uint64 `json:"nodeId"`
 
-	// ProcedureID is the ID of the drain procedure submitted to metasrv.
+	// ProcedureID is the ID of the migrate procedure submitted to metasrv.
 	// +optional
 	ProcedureID string `json:"procedureId,omitempty"`
 
-	// Status is the current state of the drain procedure, e.g. Running, Done, Failed.
+	// Status is the current state of the migrate procedure, e.g. Running, Done, Failed.
 	// +optional
 	Status string `json:"status,omitempty"`
 }
@@ -1145,18 +1145,18 @@ type DatanodeMigrateRegionPhase string
 const (
 	// DatanodeMigrateRegionPhasePrepareTemp means the operator is waiting for the
 	// auto-generated temp datanode group to become ready before starting the
-	// first drain.
+	// first migrate.
 	DatanodeMigrateRegionPhasePrepareTemp DatanodeMigrateRegionPhase = "PrepareTemp"
 
-	// DatanodeMigrateRegionPhaseDrain means the current datanode's leader regions are
+	// DatanodeMigrateRegionPhaseMigrate means the current datanode's leader regions are
 	// being migrated to the next node.
-	DatanodeMigrateRegionPhaseDrain DatanodeMigrateRegionPhase = "Drain"
+	DatanodeMigrateRegionPhaseMigrate DatanodeMigrateRegionPhase = "Migrate"
 
-	// DatanodeMigrateRegionPhaseUpgrade means the current datanode has been drained and
+	// DatanodeMigrateRegionPhaseUpgrade means the current datanode has been migrated and
 	// is being restarted with the new version.
 	DatanodeMigrateRegionPhaseUpgrade DatanodeMigrateRegionPhase = "Upgrade"
 
-	// DatanodeMigrateRegionPhaseCleanup means the temp group has been drained and its
+	// DatanodeMigrateRegionPhaseCleanup means the temp group has been migrated and its
 	// resources are being deleted.
 	DatanodeMigrateRegionPhaseCleanup DatanodeMigrateRegionPhase = "Cleanup"
 )
@@ -1165,7 +1165,7 @@ const (
 // during a rolling upgrade.
 type DatanodeMigrateRegion struct {
 	// Ordinal is the formal datanode ordinal being processed, counted from
-	// replicas-1 down to 0. -1 means the temp group is being drained to the last
+	// replicas-1 down to 0. -1 means the temp group is being migrated to the last
 	// formal node.
 	Ordinal int32 `json:"ordinal"`
 
@@ -1189,25 +1189,25 @@ type DatanodeStatus struct {
 	// ReadyReplicas is the number of ready replicas of the datanode.
 	ReadyReplicas int32 `json:"readyReplicas"`
 
-	// Draining lists the datanodes that are currently being drained, plus any
-	// nodes whose drain already completed during the current scale-down. The
+	// Migrating lists the datanodes that are currently being migrated, plus any
+	// nodes whose migrate already completed during the current scale-down. The
 	// completed entries (status Done) are kept so a multi-node scale-down does
-	// not resubmit a drain for a node it has already drained; they are cleared
+	// not resubmit a migrate for a node it has already migrated; they are cleared
 	// once the operation finishes.
 	// +optional
-	Draining []DatanodeDrainStatus `json:"draining,omitempty"`
+	Migrating []DatanodeMigrateStatus `json:"migrating,omitempty"`
 
-	// DrainFailures counts consecutive drain failures for the current drain
+	// MigrateFailures counts consecutive migrate failures for the current migrate
 	// operation. It drives the retry backoff and is persisted so the backoff
-	// survives an operator restart. It resets to zero once a node drains.
+	// survives an operator restart. It resets to zero once a node migrates.
 	// +optional
-	DrainFailures int32 `json:"drainFailures,omitempty"`
+	MigrateFailures int32 `json:"migrateFailures,omitempty"`
 
-	// DrainRetryAt is the earliest time the next drain submission is allowed.
+	// MigrateRetryAt is the earliest time the next migrate submission is allowed.
 	// It is persisted so the backoff deadline survives an operator restart and
 	// holds even when a status write immediately re-enqueues the cluster.
 	// +optional
-	DrainRetryAt *metav1.Time `json:"drainRetryAt,omitempty"`
+	MigrateRetryAt *metav1.Time `json:"migrateRetryAt,omitempty"`
 
 	// MigrateRegion is the progress of a Rotate-policy region migration. It is
 	// set while a rolling upgrade with a temp datanode group is in progress.
@@ -1247,7 +1247,7 @@ func (in *GreptimeDBClusterStatus) SetCondition(condition Condition) {
 // +kubebuilder:printcolumn:name="DATANODE",type="integer",JSONPath=".status.datanode.readyReplicas"
 // +kubebuilder:printcolumn:name="META",type="integer",JSONPath=".status.meta.readyReplicas"
 // +kubebuilder:printcolumn:name="FLOWNODE",type="integer",JSONPath=".status.flownode.readyReplicas"
-// +kubebuilder:printcolumn:name="DRAINING",type="string",JSONPath=".status.datanode.draining[*].nodeId"
+// +kubebuilder:printcolumn:name="MIGRATING",type="string",JSONPath=".status.datanode.migrating[*].nodeId"
 // +kubebuilder:printcolumn:name="PHASE",type=string,JSONPath=".status.clusterPhase"
 // +kubebuilder:printcolumn:name="VERSION",type=string,JSONPath=".status.version"
 // +kubebuilder:printcolumn:name="AGE",type=date,JSONPath=".metadata.creationTimestamp"
