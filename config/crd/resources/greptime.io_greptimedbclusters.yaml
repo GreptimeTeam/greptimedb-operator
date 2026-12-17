@@ -29,8 +29,8 @@ spec:
     - jsonPath: .status.flownode.readyReplicas
       name: FLOWNODE
       type: integer
-    - jsonPath: .status.datanode.draining[*].nodeId
-      name: DRAINING
+    - jsonPath: .status.datanode.migrating[*].nodeId
+      name: MIGRATING
       type: string
     - jsonPath: .status.clusterPhase
       name: PHASE
@@ -3542,13 +3542,7 @@ spec:
                       persistentWithData:
                         type: boolean
                     type: object
-                  name:
-                    type: string
-                  replicas:
-                    format: int32
-                    minimum: 0
-                    type: integer
-                  rollingUpdate:
+                  migrateRegionBeforeTermination:
                     properties:
                       enabled:
                         type: boolean
@@ -7031,15 +7025,13 @@ spec:
                             type: array
                         type: object
                     type: object
-                  rpcPort:
+                  name:
+                    type: string
+                  replicas:
                     format: int32
-                    maximum: 65535
                     minimum: 0
                     type: integer
-                  startNodeID:
-                    format: int32
-                    type: integer
-                  statefulSetRollingUpdate:
+                  rollingUpdate:
                     properties:
                       maxUnavailable:
                         anyOf:
@@ -7050,6 +7042,14 @@ spec:
                         format: int32
                         type: integer
                     type: object
+                  rpcPort:
+                    format: int32
+                    maximum: 65535
+                    minimum: 0
+                    type: integer
+                  startNodeID:
+                    format: int32
+                    type: integer
                   storage:
                     properties:
                       dataHome:
@@ -10589,13 +10589,7 @@ spec:
                         persistentWithData:
                           type: boolean
                       type: object
-                    name:
-                      type: string
-                    replicas:
-                      format: int32
-                      minimum: 0
-                      type: integer
-                    rollingUpdate:
+                    migrateRegionBeforeTermination:
                       properties:
                         enabled:
                           type: boolean
@@ -14078,15 +14072,13 @@ spec:
                               type: array
                           type: object
                       type: object
-                    rpcPort:
+                    name:
+                      type: string
+                    replicas:
                       format: int32
-                      maximum: 65535
                       minimum: 0
                       type: integer
-                    startNodeID:
-                      format: int32
-                      type: integer
-                    statefulSetRollingUpdate:
+                    rollingUpdate:
                       properties:
                         maxUnavailable:
                           anyOf:
@@ -14097,6 +14089,14 @@ spec:
                           format: int32
                           type: integer
                       type: object
+                    rpcPort:
+                      format: int32
+                      maximum: 65535
+                      minimum: 0
+                      type: integer
+                    startNodeID:
+                      format: int32
+                      type: integer
                     storage:
                       properties:
                         dataHome:
@@ -17643,15 +17643,7 @@ spec:
                     format: int32
                     minimum: 0
                     type: integer
-                  rpcPort:
-                    format: int32
-                    maximum: 65535
-                    minimum: 0
-                    type: integer
-                  startNodeID:
-                    format: int32
-                    type: integer
-                  statefulSetRollingUpdate:
+                  rollingUpdate:
                     properties:
                       maxUnavailable:
                         anyOf:
@@ -17662,6 +17654,14 @@ spec:
                         format: int32
                         type: integer
                     type: object
+                  rpcPort:
+                    format: int32
+                    maximum: 65535
+                    minimum: 0
+                    type: integer
+                  startNodeID:
+                    format: int32
+                    type: integer
                   template:
                     properties:
                       activeDeadlineSeconds:
@@ -36193,13 +36193,25 @@ spec:
                 type: array
               datanode:
                 properties:
-                  drainFailures:
+                  migrateFailures:
                     format: int32
                     type: integer
-                  drainRetryAt:
+                  migrateRegion:
+                    properties:
+                      ordinal:
+                        format: int32
+                        type: integer
+                      phase:
+                        type: string
+                      policy:
+                        type: string
+                    required:
+                    - ordinal
+                    type: object
+                  migrateRetryAt:
                     format: date-time
                     type: string
-                  draining:
+                  migrating:
                     items:
                       properties:
                         nodeId:
@@ -36219,18 +36231,6 @@ spec:
                   replicas:
                     format: int32
                     type: integer
-                  rollingUpgrade:
-                    properties:
-                      ordinal:
-                        format: int32
-                        type: integer
-                      phase:
-                        type: string
-                      policy:
-                        type: string
-                    required:
-                    - ordinal
-                    type: object
                 required:
                 - readyReplicas
                 - replicas

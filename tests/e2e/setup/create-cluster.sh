@@ -64,7 +64,7 @@ DEFAULT_TIMEOUT=300s
 
 # We always use the latest released greptimedb image for testing.
 # GREPTIMEDB_IMAGE=greptime/greptimedb:latest
-# The greptimedb dev image that supports datanode draining (>= v1.4.0).
+# The greptimedb dev image that supports datanode migrating (>= v1.4.0).
 GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-nightly-20261130
 
 # We always use the latest released vector image for testing.
@@ -264,7 +264,7 @@ function deploy_mysql() {
     --from-literal=password="$MYSQL_ROOT_PASSWORD"
 }
 
-# Deploy RustFS that is used as object storage for the datanode drain e2e test.
+# Deploy RustFS that is used as object storage for the datanode migrate e2e test.
 function deploy_rustfs() {
   echo -e "${GREEN}=> Deploy rustfs...${RESET}"
 
@@ -297,7 +297,7 @@ function deploy_rustfs() {
   echo -e "${GREEN}<= rustfs is deployed.${RESET}"
 }
 
-# Create the bucket used by the drain e2e test. RustFS does not auto-create
+# Create the bucket used by the migrate e2e test. RustFS does not auto-create
 # buckets, so a one-shot job uses the aws-cli client against the rustfs S3
 # endpoint.
 function create_rustfs_bucket() {

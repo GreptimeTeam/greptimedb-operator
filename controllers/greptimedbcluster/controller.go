@@ -204,15 +204,15 @@ func (r *Reconciler) sync(ctx context.Context, cluster *v1alpha1.GreptimeDBClust
 	for _, d := range r.Deployers {
 		err := d.Sync(ctx, cluster, d)
 
-		// A deployer may ask for a fine-grained retry (e.g. a drain backoff)
+		// A deployer may ask for a fine-grained retry (e.g. a migrate backoff)
 		// instead of the generic workqueue exponential backoff and Error flip.
 		var retryErr *deployer.RetryError
 		if errors.As(err, &retryErr) {
 			return ctrl.Result{RequeueAfter: retryErr.After}, nil
 		}
 
-		if errors.Is(err, deployer.ErrDrainInProgress) {
-			// A long-running operation (e.g. datanode drain) is still in flight.
+		if errors.Is(err, deployer.ErrMigrateInProgress) {
+			// A long-running operation (e.g. datanode migrate) is still in flight.
 			// Requeue to poll its progress without flipping the cluster to Error.
 			return ctrl.Result{RequeueAfter: defaultRequeueAfter}, nil
 		}

@@ -333,15 +333,15 @@ func TestStandaloneSpecIsEnableHTTPAPIServer(t *testing.T) {
 	}
 }
 
-func TestDefaultRollingUpdateTempGroup(t *testing.T) {
+func TestDefaultMigrateRegionTempGroup(t *testing.T) {
 	t.Run("rotate defaults an empty temp group", func(t *testing.T) {
 		cluster := &GreptimeDBCluster{
 			Spec: GreptimeDBClusterSpec{
 				Datanode: &DatanodeSpec{
 					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-					RollingUpdate: &DatanodeRollingUpdateSpec{
+					MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{
 						Enabled: true,
-						Policy:  RollingUpdatePolicyRotate,
+						Policy:  MigrateRegionPolicyRotate,
 					},
 				},
 			},
@@ -349,7 +349,7 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 		if err := cluster.SetDefaults(); err != nil {
 			t.Fatalf("SetDefaults() error = %v", err)
 		}
-		if cluster.Spec.Datanode.RollingUpdate.TempGroup == nil {
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup == nil {
 			t.Fatal("expected rotate policy to default TempGroup, got nil")
 		}
 	})
@@ -359,7 +359,7 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 			Spec: GreptimeDBClusterSpec{
 				Datanode: &DatanodeSpec{
 					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-					RollingUpdate: &DatanodeRollingUpdateSpec{
+					MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{
 						Enabled: true,
 					},
 				},
@@ -370,13 +370,13 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 		}
 		// The raw policy field must stay empty so disabling rolling update later
 		// does not trip the "policy requires enabled" validation.
-		if cluster.Spec.Datanode.RollingUpdate.Policy != "" {
-			t.Fatalf("expected raw policy to stay empty, got %q", cluster.Spec.Datanode.RollingUpdate.Policy)
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination.Policy != "" {
+			t.Fatalf("expected raw policy to stay empty, got %q", cluster.Spec.Datanode.MigrateRegionBeforeTermination.Policy)
 		}
-		if got := cluster.Spec.Datanode.GetRollingUpdatePolicy(); got != RollingUpdatePolicyRotate {
+		if got := cluster.Spec.Datanode.GetMigrateRegionPolicy(); got != MigrateRegionPolicyRotate {
 			t.Fatalf("expected getter to default to rotate, got %q", got)
 		}
-		if cluster.Spec.Datanode.RollingUpdate.TempGroup == nil {
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup == nil {
 			t.Fatal("expected rotate policy to default TempGroup, got nil")
 		}
 	})
@@ -386,9 +386,9 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 			Spec: GreptimeDBClusterSpec{
 				Datanode: &DatanodeSpec{
 					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-					RollingUpdate: &DatanodeRollingUpdateSpec{
+					MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{
 						Enabled: true,
-						Policy:  RollingUpdatePolicyScatter,
+						Policy:  MigrateRegionPolicyScatter,
 					},
 				},
 			},
@@ -396,8 +396,8 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 		if err := cluster.SetDefaults(); err != nil {
 			t.Fatalf("SetDefaults() error = %v", err)
 		}
-		if cluster.Spec.Datanode.RollingUpdate.TempGroup != nil {
-			t.Fatalf("expected scatter policy to leave TempGroup nil, got %v", cluster.Spec.Datanode.RollingUpdate.TempGroup)
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup != nil {
+			t.Fatalf("expected scatter policy to leave TempGroup nil, got %v", cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup)
 		}
 	})
 
@@ -406,9 +406,9 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 			Spec: GreptimeDBClusterSpec{
 				Datanode: &DatanodeSpec{
 					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
-					RollingUpdate: &DatanodeRollingUpdateSpec{
+					MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{
 						Enabled: false,
-						Policy:  RollingUpdatePolicyRotate,
+						Policy:  MigrateRegionPolicyRotate,
 					},
 				},
 			},
@@ -416,8 +416,8 @@ func TestDefaultRollingUpdateTempGroup(t *testing.T) {
 		if err := cluster.SetDefaults(); err != nil {
 			t.Fatalf("SetDefaults() error = %v", err)
 		}
-		if cluster.Spec.Datanode.RollingUpdate.TempGroup != nil {
-			t.Fatalf("expected disabled rotate to leave TempGroup nil, got %v", cluster.Spec.Datanode.RollingUpdate.TempGroup)
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup != nil {
+			t.Fatalf("expected disabled rotate to leave TempGroup nil, got %v", cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup)
 		}
 	})
 }

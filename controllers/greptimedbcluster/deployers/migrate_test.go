@@ -40,21 +40,21 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
 )
 
-func TestDrainTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
-	persisted := []v1alpha1.DatanodeDrainStatus{
+func TestMigrateTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
+	persisted := []v1alpha1.DatanodeMigrateStatus{
 		{NodeID: 1, ProcedureID: "p1", Status: "Running"},
 		{NodeID: 2, ProcedureID: "p2", Status: "Running"},
 		{NodeID: 3, ProcedureID: "p3", Status: "Running"},
 	}
 
-	tracker := &drainTracker{proc: map[uint64]drainProc{
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{
 		// A stale entry from a previous operation.
 		9: {procedureID: "stale", status: "Running"},
 	}}
 	tracker.reset(persisted, []uint64{2, 3})
 
 	got := tracker.snapshot()
-	want := []v1alpha1.DatanodeDrainStatus{
+	want := []v1alpha1.DatanodeMigrateStatus{
 		{NodeID: 2, ProcedureID: "p2", Status: "Running"},
 		{NodeID: 3, ProcedureID: "p3", Status: "Running"},
 	}
@@ -63,15 +63,15 @@ func TestDrainTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
 	}
 }
 
-func TestDrainTrackerSnapshotSortedAndEmptyAfterReset(t *testing.T) {
-	tracker := &drainTracker{proc: map[uint64]drainProc{}}
-	tracker.reset([]v1alpha1.DatanodeDrainStatus{
+func TestMigrateTrackerSnapshotSortedAndEmptyAfterReset(t *testing.T) {
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{}}
+	tracker.reset([]v1alpha1.DatanodeMigrateStatus{
 		{NodeID: 3, ProcedureID: "p3", Status: "Running"},
 		{NodeID: 1, ProcedureID: "p1", Status: "Running"},
 	}, []uint64{1, 3})
 
 	got := tracker.snapshot()
-	want := []v1alpha1.DatanodeDrainStatus{
+	want := []v1alpha1.DatanodeMigrateStatus{
 		{NodeID: 1, ProcedureID: "p1", Status: "Running"},
 		{NodeID: 3, ProcedureID: "p3", Status: "Running"},
 	}
@@ -158,18 +158,18 @@ func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
 				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					Policy:    v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
 	}
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhaseUpgrade,
-		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseUpgrade,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
 	oldSts := &appsv1.StatefulSet{
@@ -233,23 +233,23 @@ func TestAutoTempGroupSpec(t *testing.T) {
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
 				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					Policy:    v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
 	}
-	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	withRotate.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
-		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
 	withScatter := &v1alpha1.GreptimeDBCluster{
 		Spec: v1alpha1.GreptimeDBClusterSpec{
-			Datanode: &v1alpha1.DatanodeSpec{RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true}},
+			Datanode: &v1alpha1.DatanodeSpec{MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{Enabled: true}},
 		},
 	}
 
@@ -270,16 +270,16 @@ func TestAutoTempGroupSpec(t *testing.T) {
 
 	// Rotate without an in-progress rolling upgrade should not generate the temp
 	// group; it is created on demand and deleted after completion.
-	withRotate.Status.Datanode.RollingUpgrade = nil
+	withRotate.Status.Datanode.MigrateRegion = nil
 	if got := autoTempGroupSpec(withRotate); got != nil {
 		t.Fatalf("autoTempGroupSpec(rotate, no rolling upgrade) = %v, want nil", got)
 	}
 }
 
-func TestRollingUpgradePolicyPreservesInFlightStrategy(t *testing.T) {
-	spec := func(policy v1alpha1.RollingUpdatePolicy) *v1alpha1.DatanodeSpec {
+func TestMigrateRegionPolicyPreservesInFlightStrategy(t *testing.T) {
+	spec := func(policy v1alpha1.MigrateRegionPolicy) *v1alpha1.DatanodeSpec {
 		return &v1alpha1.DatanodeSpec{
-			RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+			MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 				Enabled: true,
 				Policy:  policy,
 			},
@@ -287,50 +287,50 @@ func TestRollingUpgradePolicyPreservesInFlightStrategy(t *testing.T) {
 	}
 
 	t.Run("new rollout uses the spec default", func(t *testing.T) {
-		if got := rollingUpgradePolicy(spec(""), nil); got != v1alpha1.RollingUpdatePolicyRotate {
-			t.Fatalf("rollingUpgradePolicy() = %q, want rotate", got)
+		if got := migrateRegionPolicy(spec(""), nil); got != v1alpha1.MigrateRegionPolicyRotate {
+			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
-		if got := rollingUpgradePolicy(spec(v1alpha1.RollingUpdatePolicyScatter), nil); got != v1alpha1.RollingUpdatePolicyScatter {
-			t.Fatalf("rollingUpgradePolicy() = %q, want scatter", got)
+		if got := migrateRegionPolicy(spec(v1alpha1.MigrateRegionPolicyScatter), nil); got != v1alpha1.MigrateRegionPolicyScatter {
+			t.Fatalf("migrateRegionPolicy() = %q, want scatter", got)
 		}
 	})
 
 	t.Run("in-flight rotate rollout stays rotate", func(t *testing.T) {
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain, Policy: v1alpha1.RollingUpdatePolicyRotate}
-		if got := rollingUpgradePolicy(spec(""), ru); got != v1alpha1.RollingUpdatePolicyRotate {
-			t.Fatalf("rollingUpgradePolicy() = %q, want rotate", got)
+		ru := &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate, Policy: v1alpha1.MigrateRegionPolicyRotate}
+		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyRotate {
+			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
 	})
 
 	t.Run("in-flight scatter rollout stays scatter", func(t *testing.T) {
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain, Policy: v1alpha1.RollingUpdatePolicyScatter}
-		if got := rollingUpgradePolicy(spec(""), ru); got != v1alpha1.RollingUpdatePolicyScatter {
-			t.Fatalf("rollingUpgradePolicy() = %q, want scatter", got)
+		ru := &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate, Policy: v1alpha1.MigrateRegionPolicyScatter}
+		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyScatter {
+			t.Fatalf("migrateRegionPolicy() = %q, want scatter", got)
 		}
 	})
 
 	t.Run("legacy rollout with empty policy is scatter", func(t *testing.T) {
-		// Started before DatanodeRollingUpgrade.Policy existed under the old
+		// Started before DatanodeMigrateRegion.Policy existed under the old
 		// Scatter default, with no explicit rotate spec policy.
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}
-		if got := rollingUpgradePolicy(spec(""), ru); got != v1alpha1.RollingUpdatePolicyScatter {
-			t.Fatalf("rollingUpgradePolicy() = %q, want scatter", got)
+		ru := &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate}
+		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyScatter {
+			t.Fatalf("migrateRegionPolicy() = %q, want scatter", got)
 		}
 	})
 
 	t.Run("legacy explicit rotate with rotate-only phase stays rotate", func(t *testing.T) {
 		// The previous operator supported explicit rotate but wrote no status
 		// policy; PrepareTemp is a rotate-only phase.
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}
-		if got := rollingUpgradePolicy(spec(""), ru); got != v1alpha1.RollingUpdatePolicyRotate {
-			t.Fatalf("rollingUpgradePolicy() = %q, want rotate", got)
+		ru := &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhasePrepareTemp}
+		if got := migrateRegionPolicy(spec(""), ru); got != v1alpha1.MigrateRegionPolicyRotate {
+			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
 	})
 
-	t.Run("legacy explicit rotate with drain phase honors rotate spec", func(t *testing.T) {
-		ru := &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}
-		if got := rollingUpgradePolicy(spec(v1alpha1.RollingUpdatePolicyRotate), ru); got != v1alpha1.RollingUpdatePolicyRotate {
-			t.Fatalf("rollingUpgradePolicy() = %q, want rotate", got)
+	t.Run("legacy explicit rotate with migrate phase honors rotate spec", func(t *testing.T) {
+		ru := &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate}
+		if got := migrateRegionPolicy(spec(v1alpha1.MigrateRegionPolicyRotate), ru); got != v1alpha1.MigrateRegionPolicyRotate {
+			t.Fatalf("migrateRegionPolicy() = %q, want rotate", got)
 		}
 	})
 }
@@ -343,16 +343,16 @@ func TestAutoTempGroupSpecLegacyScatterRollout(t *testing.T) {
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
 				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
 	}
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
 	}
 
 	if got := autoTempGroupSpec(cluster); got != nil {
@@ -368,18 +368,18 @@ func TestAutoTempGroupSpecActiveRotationKeepsTempGroup(t *testing.T) {
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
 				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.RollingUpdatePolicyScatter,
+					Policy:    v1alpha1.MigrateRegionPolicyScatter,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
 	}
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
-		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
 	if got := autoTempGroupSpec(cluster); got == nil {
@@ -400,9 +400,9 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 						Annotations: map[string]string{"app": "datanode", "keep": "yes"},
 					},
 				},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled: true,
-					Policy:  v1alpha1.RollingUpdatePolicyRotate,
+					Policy:  v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{
 						PodTemplateSpec: v1alpha1.PodTemplateSpec{
 							MainContainer: &v1alpha1.MainContainerSpec{
@@ -415,10 +415,10 @@ func TestAutoTempGroupSpecTemplateOverride(t *testing.T) {
 			},
 		},
 	}
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
-		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
 	temp := autoTempGroupSpec(cluster)
@@ -453,9 +453,9 @@ func TestAutoTempGroupSpecStorageOverride(t *testing.T) {
 						StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
 					},
 				},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled: true,
-					Policy:  v1alpha1.RollingUpdatePolicyRotate,
+					Policy:  v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{
 						FileStorage: &v1alpha1.FileStorage{
 							StorageSize: "5Gi",
@@ -465,10 +465,10 @@ func TestAutoTempGroupSpecStorageOverride(t *testing.T) {
 			},
 		},
 	}
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 2,
-		Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
-		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 
 	temp := autoTempGroupSpec(cluster)
@@ -498,9 +498,9 @@ func TestAutoTempGroupSpecStoragePointerOverride(t *testing.T) {
 					Storage: &v1alpha1.DatanodeStorageSpec{
 						FileStorage: formal,
 					},
-					RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+					MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 						Enabled: true,
-						Policy:  v1alpha1.RollingUpdatePolicyRotate,
+						Policy:  v1alpha1.MigrateRegionPolicyRotate,
 						TempGroup: &v1alpha1.TempDatanodeGroupSpec{
 							FileStorage: temp,
 						},
@@ -508,10 +508,10 @@ func TestAutoTempGroupSpecStoragePointerOverride(t *testing.T) {
 				},
 			},
 		}
-		cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+		cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 			Ordinal: 2,
-			Phase:   v1alpha1.RollingUpgradePhasePrepareTemp,
-			Policy:  v1alpha1.RollingUpdatePolicyRotate,
+			Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+			Policy:  v1alpha1.MigrateRegionPolicyRotate,
 		}
 		return cluster
 	}
@@ -698,34 +698,34 @@ func TestIsOldPodRestartUsesLastAppliedTemplate(t *testing.T) {
 	})
 }
 
-func TestRollingUpgradePartition(t *testing.T) {
+func TestMigrateRegionPartition(t *testing.T) {
 	tests := []struct {
 		name string
-		ru   *v1alpha1.DatanodeRollingUpgrade
+		ru   *v1alpha1.DatanodeMigrateRegion
 		want *int32
 	}{
 		{name: "no rotation", ru: nil, want: nil},
-		{name: "prepare temp ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp}, want: ptr.To(int32(3))},
-		{name: "drain highest ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(3))},
-		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhaseUpgrade}, want: ptr.To(int32(2))},
-		{name: "drain ordinal 0", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: 0, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(1))},
-		{name: "temp phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseDrain}, want: ptr.To(int32(0))},
-		{name: "cleanup phase", ru: &v1alpha1.DatanodeRollingUpgrade{Ordinal: -1, Phase: v1alpha1.RollingUpgradePhaseCleanup}, want: ptr.To(int32(0))},
+		{name: "prepare temp ordinal 2", ru: &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhasePrepareTemp}, want: ptr.To(int32(3))},
+		{name: "migrate highest ordinal 2", ru: &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate}, want: ptr.To(int32(3))},
+		{name: "upgrade ordinal 2", ru: &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhaseUpgrade}, want: ptr.To(int32(2))},
+		{name: "migrate ordinal 0", ru: &v1alpha1.DatanodeMigrateRegion{Ordinal: 0, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate}, want: ptr.To(int32(1))},
+		{name: "temp phase", ru: &v1alpha1.DatanodeMigrateRegion{Ordinal: -1, Phase: v1alpha1.DatanodeMigrateRegionPhaseMigrate}, want: ptr.To(int32(0))},
+		{name: "cleanup phase", ru: &v1alpha1.DatanodeMigrateRegion{Ordinal: -1, Phase: v1alpha1.DatanodeMigrateRegionPhaseCleanup}, want: ptr.To(int32(0))},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			cluster := &v1alpha1.GreptimeDBCluster{}
-			cluster.Status.Datanode.RollingUpgrade = tt.ru
-			got := rollingUpgradePartition(cluster)
+			cluster.Status.Datanode.MigrateRegion = tt.ru
+			got := migrateRegionPartition(cluster)
 			if tt.want == nil {
 				if got != nil {
-					t.Fatalf("rollingUpgradePartition() = %v, want nil", *got)
+					t.Fatalf("migrateRegionPartition() = %v, want nil", *got)
 				}
 				return
 			}
 			if got == nil || *got != *tt.want {
-				t.Fatalf("rollingUpgradePartition() = %v, want %v", got, *tt.want)
+				t.Fatalf("migrateRegionPartition() = %v, want %v", got, *tt.want)
 			}
 		})
 	}
@@ -746,12 +746,12 @@ func TestDatanodeSpecGroups(t *testing.T) {
 	}
 
 	withRotate := withSingle.DeepCopy()
-	withRotate.Spec.Datanode.RollingUpdate = &v1alpha1.DatanodeRollingUpdateSpec{
+	withRotate.Spec.Datanode.MigrateRegionBeforeTermination = &v1alpha1.MigrateRegionBeforeTerminationSpec{
 		Enabled:   true,
-		Policy:    v1alpha1.RollingUpdatePolicyRotate,
+		Policy:    v1alpha1.MigrateRegionPolicyRotate,
 		TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 	}
-	withRotate.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{Ordinal: 2, Phase: v1alpha1.RollingUpgradePhasePrepareTemp, Policy: v1alpha1.RollingUpdatePolicyRotate}
+	withRotate.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{Ordinal: 2, Phase: v1alpha1.DatanodeMigrateRegionPhasePrepareTemp, Policy: v1alpha1.MigrateRegionPolicyRotate}
 
 	groups = datanodeSpecGroups(withRotate)
 	if len(groups) != 2 {
@@ -847,18 +847,18 @@ func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
 						UseEmptyDir: ptr.To(true),
 					},
 				},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					Policy:    v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
 		},
 	}
 	// A rotation actually started, so the temp group was created.
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 0,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{
@@ -894,9 +894,9 @@ func TestAutoTempGroupSpecNilDuringCleanup(t *testing.T) {
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
 				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					Policy:    v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
@@ -905,22 +905,22 @@ func TestAutoTempGroupSpecNilDuringCleanup(t *testing.T) {
 
 	// Cleanup phase: the temp group must not be generated again so a retried
 	// deleteTempGroup cannot be undone by a recreated StatefulSet.
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: -1,
-		Phase:   v1alpha1.RollingUpgradePhaseCleanup,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseCleanup,
 	}
 	if got := autoTempGroupSpec(cluster); got != nil {
 		t.Fatalf("autoTempGroupSpec() during Cleanup = %v, want nil", got)
 	}
 
-	// Temp drain phase: the temp group must still be generated.
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	// Temp migrate phase: the temp group must still be generated.
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: -1,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
-		Policy:  v1alpha1.RollingUpdatePolicyRotate,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
 	}
 	if got := autoTempGroupSpec(cluster); got == nil {
-		t.Fatal("autoTempGroupSpec() during temp drain = nil, want temp group")
+		t.Fatal("autoTempGroupSpec() during temp migrate = nil, want temp group")
 	}
 }
 
@@ -941,9 +941,9 @@ func TestCleanUpPreservesFormalTempDatanodePVC(t *testing.T) {
 						StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeRetain,
 					},
 				},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
 					Enabled:   true,
-					Policy:    v1alpha1.RollingUpdatePolicyRotate,
+					Policy:    v1alpha1.MigrateRegionPolicyRotate,
 					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
 				},
 			},
@@ -992,9 +992,9 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	}
 	// Rotate was removed from the spec, but the in-progress upgrade is still
 	// recorded in status.
-	cluster.Status.Datanode.RollingUpgrade = &v1alpha1.DatanodeRollingUpgrade{
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
 		Ordinal: 0,
-		Phase:   v1alpha1.RollingUpgradePhaseDrain,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
 	}
 
 	pvc := &corev1.PersistentVolumeClaim{
@@ -1018,44 +1018,44 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	got := new(corev1.PersistentVolumeClaim)
 	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got)
 	if err == nil {
-		t.Fatal("temp PVC should be deleted by CleanUp when RollingUpgrade is recorded even if Rotate was removed")
+		t.Fatal("temp PVC should be deleted by CleanUp when MigrateRegion is recorded even if Rotate was removed")
 	}
 	if !apierrors.IsNotFound(err) {
 		t.Fatalf("unexpected error getting temp PVC: %v", err)
 	}
 }
 
-func TestDrainRetryDelay(t *testing.T) {
+func TestMigrateRetryDelay(t *testing.T) {
 	t.Run("transient grows and caps", func(t *testing.T) {
 		want := []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second, 16 * time.Second}
 		for i, w := range want {
-			if got := common.DrainRetryDelay(int32(i+1), common.DrainErrorTransient); got != w {
-				t.Fatalf("DrainRetryDelay(%d) = %s, want %s", i+1, got, w)
+			if got := common.MigrateRetryDelay(int32(i+1), common.MigrateErrorTransient); got != w {
+				t.Fatalf("MigrateRetryDelay(%d) = %s, want %s", i+1, got, w)
 			}
 		}
 		// 16s*2 = 32s > cap(30s), so the delay is capped.
-		if got := common.DrainRetryDelay(6, common.DrainErrorTransient); got != common.DrainRetryTransientCap {
-			t.Fatalf("DrainRetryDelay(6) = %s, want cap %s", got, common.DrainRetryTransientCap)
+		if got := common.MigrateRetryDelay(6, common.MigrateErrorTransient); got != common.MigrateRetryTransientCap {
+			t.Fatalf("MigrateRetryDelay(6) = %s, want cap %s", got, common.MigrateRetryTransientCap)
 		}
 	})
 
 	t.Run("failed starts longer and doubles", func(t *testing.T) {
-		if got := common.DrainRetryDelay(1, common.DrainErrorFailed); got != common.DrainRetryFailedBase {
-			t.Fatalf("DrainRetryDelay(1) = %s, want %s", got, common.DrainRetryFailedBase)
+		if got := common.MigrateRetryDelay(1, common.MigrateErrorFailed); got != common.MigrateRetryFailedBase {
+			t.Fatalf("MigrateRetryDelay(1) = %s, want %s", got, common.MigrateRetryFailedBase)
 		}
-		if got := common.DrainRetryDelay(2, common.DrainErrorFailed); got != 2*common.DrainRetryFailedBase {
-			t.Fatalf("DrainRetryDelay(2) = %s, want %s", got, 2*common.DrainRetryFailedBase)
+		if got := common.MigrateRetryDelay(2, common.MigrateErrorFailed); got != 2*common.MigrateRetryFailedBase {
+			t.Fatalf("MigrateRetryDelay(2) = %s, want %s", got, 2*common.MigrateRetryFailedBase)
 		}
 	})
 
 	t.Run("zero failures uses the base delay", func(t *testing.T) {
-		if got := common.DrainRetryDelay(0, common.DrainErrorTransient); got != common.DrainRetryTransientBase {
-			t.Fatalf("DrainRetryDelay(0) = %s, want %s", got, common.DrainRetryTransientBase)
+		if got := common.MigrateRetryDelay(0, common.MigrateErrorTransient); got != common.MigrateRetryTransientBase {
+			t.Fatalf("MigrateRetryDelay(0) = %s, want %s", got, common.MigrateRetryTransientBase)
 		}
 	})
 }
 
-func TestRetryDrain(t *testing.T) {
+func TestRetryMigrate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
@@ -1075,41 +1075,41 @@ func TestRetryDrain(t *testing.T) {
 	t.Run("transient error wraps with short backoff", func(t *testing.T) {
 		cluster := newCluster()
 		d := newDeployer(cluster)
-		err := d.retryDrain(context.Background(), cluster, errors.New("connection reset"))
+		err := d.retryMigrate(context.Background(), cluster, errors.New("connection reset"))
 		var retryErr *deployer.RetryError
 		if !errors.As(err, &retryErr) {
-			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
+			t.Fatalf("retryMigrate() = %v, want *deployer.RetryError", err)
 		}
-		if retryErr.After != common.DrainRetryTransientBase {
-			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryTransientBase)
+		if retryErr.After != common.MigrateRetryTransientBase {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.MigrateRetryTransientBase)
 		}
 	})
 
 	t.Run("failed error wraps with longer backoff", func(t *testing.T) {
 		cluster := newCluster()
 		d := newDeployer(cluster)
-		err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed)
+		err := d.retryMigrate(context.Background(), cluster, common.ErrDatanodeMigrateFailed)
 		var retryErr *deployer.RetryError
 		if !errors.As(err, &retryErr) {
-			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
+			t.Fatalf("retryMigrate() = %v, want *deployer.RetryError", err)
 		}
-		if retryErr.After != common.DrainRetryFailedBase {
-			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryFailedBase)
+		if retryErr.After != common.MigrateRetryFailedBase {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.MigrateRetryFailedBase)
 		}
 	})
 
 	t.Run("counter and deadline persist across a new deployer (restart-safe)", func(t *testing.T) {
 		cluster := newCluster()
-		cluster.Status.Datanode.DrainFailures = 2
+		cluster.Status.Datanode.MigrateFailures = 2
 		d := newDeployer(cluster)
 
-		err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed)
+		err := d.retryMigrate(context.Background(), cluster, common.ErrDatanodeMigrateFailed)
 		var retryErr *deployer.RetryError
 		if !errors.As(err, &retryErr) {
-			t.Fatalf("retryDrain() = %v, want *deployer.RetryError", err)
+			t.Fatalf("retryMigrate() = %v, want *deployer.RetryError", err)
 		}
-		if retryErr.After != common.DrainRetryDelay(3, common.DrainErrorFailed) {
-			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryDelay(3, common.DrainErrorFailed))
+		if retryErr.After != common.MigrateRetryDelay(3, common.MigrateErrorFailed) {
+			t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.MigrateRetryDelay(3, common.MigrateErrorFailed))
 		}
 
 		// Fetch the persisted state into a fresh object rather than trusting the
@@ -1118,35 +1118,35 @@ func TestRetryDrain(t *testing.T) {
 		if err := d.Get(context.Background(), client.ObjectKeyFromObject(cluster), got); err != nil {
 			t.Fatalf("Get() error = %v", err)
 		}
-		if got.Status.Datanode.DrainFailures != 3 {
-			t.Fatalf("persisted DrainFailures = %d, want 3", got.Status.Datanode.DrainFailures)
+		if got.Status.Datanode.MigrateFailures != 3 {
+			t.Fatalf("persisted MigrateFailures = %d, want 3", got.Status.Datanode.MigrateFailures)
 		}
-		if got.Status.Datanode.DrainRetryAt == nil {
-			t.Fatal("persisted DrainRetryAt is nil")
+		if got.Status.Datanode.MigrateRetryAt == nil {
+			t.Fatal("persisted MigrateRetryAt is nil")
 		}
 
 		// A fresh deployer (simulating a restart) must continue from the
 		// persisted counter.
 		d2 := newDeployer(got)
-		err = d2.retryDrain(context.Background(), got, common.ErrDatanodeDrainFailed)
+		err = d2.retryMigrate(context.Background(), got, common.ErrDatanodeMigrateFailed)
 		if !errors.As(err, &retryErr) {
-			t.Fatalf("retryDrain() after restart = %v, want *deployer.RetryError", err)
+			t.Fatalf("retryMigrate() after restart = %v, want *deployer.RetryError", err)
 		}
-		if retryErr.After != common.DrainRetryDelay(4, common.DrainErrorFailed) {
-			t.Fatalf("retryErr.After after restart = %s, want %s", retryErr.After, common.DrainRetryDelay(4, common.DrainErrorFailed))
+		if retryErr.After != common.MigrateRetryDelay(4, common.MigrateErrorFailed) {
+			t.Fatalf("retryErr.After after restart = %s, want %s", retryErr.After, common.MigrateRetryDelay(4, common.MigrateErrorFailed))
 		}
 	})
 
 	t.Run("retry deadline gates the next attempt", func(t *testing.T) {
 		cluster := newCluster()
-		cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
+		cluster.Status.Datanode.MigrateRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
 		d := newDeployer(cluster)
-		if got := d.drainRetryDelay(cluster); got <= 0 {
-			t.Fatalf("drainRetryDelay() = %s, want > 0 before the deadline", got)
+		if got := d.migrateRetryDelay(cluster); got <= 0 {
+			t.Fatalf("migrateRetryDelay() = %s, want > 0 before the deadline", got)
 		}
-		cluster.Status.Datanode.DrainRetryAt = nil
-		if got := d.drainRetryDelay(cluster); got != 0 {
-			t.Fatalf("drainRetryDelay() = %s, want 0 when no deadline is set", got)
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		if got := d.migrateRetryDelay(cluster); got != 0 {
+			t.Fatalf("migrateRetryDelay() = %s, want 0 when no deadline is set", got)
 		}
 	})
 
@@ -1154,8 +1154,8 @@ func TestRetryDrain(t *testing.T) {
 		cluster := newCluster()
 		d := newDeployer(cluster)
 		before := time.Now()
-		if err := d.retryDrain(context.Background(), cluster, common.ErrDatanodeDrainFailed); err == nil {
-			t.Fatal("retryDrain() error = nil, want *deployer.RetryError")
+		if err := d.retryMigrate(context.Background(), cluster, common.ErrDatanodeMigrateFailed); err == nil {
+			t.Fatal("retryMigrate() error = nil, want *deployer.RetryError")
 		}
 
 		// metav1.Time drops fractional seconds on JSON serialization, so verify
@@ -1168,26 +1168,26 @@ func TestRetryDrain(t *testing.T) {
 		if err := json.Unmarshal(data, &roundTripped); err != nil {
 			t.Fatalf("json.Unmarshal() error = %v", err)
 		}
-		if roundTripped.DrainRetryAt == nil {
-			t.Fatal("round-tripped DrainRetryAt is nil")
+		if roundTripped.MigrateRetryAt == nil {
+			t.Fatal("round-tripped MigrateRetryAt is nil")
 		}
-		if want := before.Add(common.DrainRetryFailedBase); roundTripped.DrainRetryAt.Time.Before(want) {
-			t.Fatalf("round-tripped deadline %v is earlier than %v", roundTripped.DrainRetryAt.Time, want)
+		if want := before.Add(common.MigrateRetryFailedBase); roundTripped.MigrateRetryAt.Time.Before(want) {
+			t.Fatalf("round-tripped deadline %v is earlier than %v", roundTripped.MigrateRetryAt.Time, want)
 		}
 	})
 
 	t.Run("non-retryable errors pass through unchanged", func(t *testing.T) {
 		cluster := newCluster()
 		d := newDeployer(cluster)
-		for _, in := range []error{nil, common.ErrDatanodeDrainUnsupported, common.ErrDatanodeDrainRunning, common.ErrDatanodeDrainRejected, deployer.ErrDrainInProgress} {
-			if got := d.retryDrain(context.Background(), cluster, in); got != in {
-				t.Fatalf("retryDrain(%v) = %v, want unchanged", in, got)
+		for _, in := range []error{nil, common.ErrDatanodeMigrateUnsupported, common.ErrDatanodeMigrateRunning, common.ErrDatanodeMigrateRejected, deployer.ErrMigrateInProgress} {
+			if got := d.retryMigrate(context.Background(), cluster, in); got != in {
+				t.Fatalf("retryMigrate(%v) = %v, want unchanged", in, got)
 			}
 		}
 	})
 }
 
-func TestDrainNodeFailedWrapsRetryError(t *testing.T) {
+func TestMigrateNodeFailedWrapsRetryError(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p1", "status": "Failed", "error": "boom"})
 	}))
@@ -1204,25 +1204,25 @@ func TestDrainNodeFailedWrapsRetryError(t *testing.T) {
 		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
 		Build()
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
-	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1"}}}
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{7: {procedureID: "p1"}}}
 
-	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
-	if drained {
-		t.Fatal("drainNode() drained = true, want false")
+	migrated, err := d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if migrated {
+		t.Fatal("migrateNode() migrated = true, want false")
 	}
-	if !errors.Is(err, common.ErrDatanodeDrainFailed) {
-		t.Fatalf("drainNode() error = %v, want ErrDatanodeDrainFailed", err)
+	if !errors.Is(err, common.ErrDatanodeMigrateFailed) {
+		t.Fatalf("migrateNode() error = %v, want ErrDatanodeMigrateFailed", err)
 	}
 	var retryErr *deployer.RetryError
 	if !errors.As(err, &retryErr) {
-		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+		t.Fatalf("migrateNode() error = %v, want *deployer.RetryError", err)
 	}
-	if retryErr.After != common.DrainRetryFailedBase {
-		t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.DrainRetryFailedBase)
+	if retryErr.After != common.MigrateRetryFailedBase {
+		t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.MigrateRetryFailedBase)
 	}
 }
 
-func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
+func TestMigrateNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -1234,7 +1234,7 @@ func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	_ = v1alpha1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
-	cluster.Status.Datanode.DrainRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
+	cluster.Status.Datanode.MigrateRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
 
 	fakeClient := fake.NewClientBuilder().
 		WithScheme(scheme).
@@ -1244,15 +1244,15 @@ func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
 
 	// A tracked procedure forces the poll path; the deadline must gate it too.
-	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1"}}}
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{7: {procedureID: "p1"}}}
 
-	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
-	if drained {
-		t.Fatal("drainNode() drained = true, want false")
+	migrated, err := d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if migrated {
+		t.Fatal("migrateNode() migrated = true, want false")
 	}
 	var retryErr *deployer.RetryError
 	if !errors.As(err, &retryErr) {
-		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+		t.Fatalf("migrateNode() error = %v, want *deployer.RetryError", err)
 	}
 	if retryErr.After <= 0 {
 		t.Fatalf("retryErr.After = %s, want > 0", retryErr.After)
@@ -1262,7 +1262,7 @@ func TestDrainNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	}
 }
 
-func TestDrainNodeSkipsAlreadyDrainedNode(t *testing.T) {
+func TestMigrateNodeSkipsAlreadyMigratedNode(t *testing.T) {
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -1281,19 +1281,19 @@ func TestDrainNodeSkipsAlreadyDrainedNode(t *testing.T) {
 		Build()
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
 
-	// A node whose drain completed in a previous reconcile stays in the tracker
-	// with a Done status; drainNode must not resubmit a drain for it.
-	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p1", status: common.ProcedureStateDone}}}
+	// A node whose migrate completed in a previous reconcile stays in the tracker
+	// with a Done status; migrateNode must not resubmit a migrate for it.
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{7: {procedureID: "p1", status: common.ProcedureStateDone}}}
 
-	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
-	if !drained {
-		t.Fatal("drainNode() drained = false, want true for an already-drained node")
+	migrated, err := d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if !migrated {
+		t.Fatal("migrateNode() migrated = false, want true for an already-migrated node")
 	}
 	if err != nil {
-		t.Fatalf("drainNode() error = %v, want nil", err)
+		t.Fatalf("migrateNode() error = %v, want nil", err)
 	}
 	if calls != 0 {
-		t.Fatalf("metasrv calls = %d, want 0 for an already-drained node", calls)
+		t.Fatalf("metasrv calls = %d, want 0 for an already-migrated node", calls)
 	}
 }
 
@@ -1349,8 +1349,8 @@ func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
-				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true},
+				ComponentSpec:                  v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{Enabled: true},
 			},
 		},
 	}
@@ -1410,7 +1410,7 @@ func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
 
 	// Apply patches (the label differs), but it must preserve the drifted live
 	// template so the probe is not reverted, which would roll the pod without a
-	// drain.
+	// migrate.
 	err = d.Apply(context.Background(), cluster, []client.Object{newSts})
 	if !errors.Is(err, deployer.ErrSyncNotReady) {
 		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
@@ -1428,13 +1428,13 @@ func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
 	}
 }
 
-func TestClearDrainMarker(t *testing.T) {
+func TestClearMigrateMarker(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
-	cluster.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
 		{NodeID: 7, ProcedureID: "p1", Status: common.ProcedureStateDone},
 		{NodeID: 8, ProcedureID: "p2", Status: common.ProcedureStateDone},
 	}
@@ -1444,14 +1444,14 @@ func TestClearDrainMarker(t *testing.T) {
 		Build()
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
 
-	d.clearDrainMarker(cluster, 7)
+	d.clearMigrateMarker(cluster, 7)
 
-	if len(cluster.Status.Datanode.Draining) != 1 || cluster.Status.Datanode.Draining[0].NodeID != 8 {
-		t.Fatalf("Draining after clearDrainMarker = %#v, want only node 8", cluster.Status.Datanode.Draining)
+	if len(cluster.Status.Datanode.Migrating) != 1 || cluster.Status.Datanode.Migrating[0].NodeID != 8 {
+		t.Fatalf("Migrating after clearMigrateMarker = %#v, want only node 8", cluster.Status.Datanode.Migrating)
 	}
 }
 
-func TestEnsureDatanodeScaleSafetyClearsStaleDrain(t *testing.T) {
+func TestEnsureDatanodeScaleSafetyClearsStaleMigrate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
@@ -1460,12 +1460,12 @@ func TestEnsureDatanodeScaleSafetyClearsStaleDrain(t *testing.T) {
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			Datanode: &v1alpha1.DatanodeSpec{
-				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
-				RollingUpdate: &v1alpha1.DatanodeRollingUpdateSpec{Enabled: true},
+				ComponentSpec:                  v1alpha1.ComponentSpec{Replicas: ptr.To(int32(1))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{Enabled: true},
 			},
 		},
 	}
-	cluster.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
 		{NodeID: 1, ProcedureID: "p1", Status: common.ProcedureStateDone},
 		{NodeID: 2, ProcedureID: "p2", Status: common.ProcedureStateDone},
 	}
@@ -1484,7 +1484,7 @@ func TestEnsureDatanodeScaleSafetyClearsStaleDrain(t *testing.T) {
 		WithObjects(cluster).
 		Build()
 	// The fake client's structured-merge-diff validation does not support the
-	// uint64 node IDs in DatanodeDrainStatus, so status updates are no-ops here;
+	// uint64 node IDs in DatanodeMigrateStatus, so status updates are no-ops here;
 	// the test asserts on the in-memory cluster status instead.
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
 
@@ -1492,14 +1492,14 @@ func TestEnsureDatanodeScaleSafetyClearsStaleDrain(t *testing.T) {
 		t.Fatalf("ensureDatanodeScaleSafety() error = %v", err)
 	}
 
-	if len(cluster.Status.Datanode.Draining) != 0 {
-		t.Fatalf("Draining = %#v, want empty after scale-down took effect", cluster.Status.Datanode.Draining)
+	if len(cluster.Status.Datanode.Migrating) != 0 {
+		t.Fatalf("Migrating = %#v, want empty after scale-down took effect", cluster.Status.Datanode.Migrating)
 	}
 }
 
 // statusNoopClient makes status updates no-ops so unit tests can observe the
 // in-memory status without the fake client's structured-merge-diff validation,
-// which does not support the uint64 fields in DatanodeDrainStatus.
+// which does not support the uint64 fields in DatanodeMigrateStatus.
 type statusNoopClient struct {
 	client.Client
 }
@@ -1526,7 +1526,7 @@ func (statusNoopWriter) Apply(_ context.Context, _ runtime.ApplyConfiguration, _
 	return nil
 }
 
-func TestClearDrainStateUsesPersistedStatus(t *testing.T) {
+func TestClearMigrateStateUsesPersistedStatus(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
@@ -1542,26 +1542,26 @@ func TestClearDrainStateUsesPersistedStatus(t *testing.T) {
 
 	t.Run("persisted marker is cleared even when in-memory list is empty", func(t *testing.T) {
 		stored := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
-		stored.Status.Datanode.Draining = []v1alpha1.DatanodeDrainStatus{
+		stored.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
 			{NodeID: 2, ProcedureID: "p1", Status: common.ProcedureStateDone},
 		}
-		stored.Status.Datanode.DrainFailures = 3
+		stored.Status.Datanode.MigrateFailures = 3
 
 		_, d := newClient(stored)
 
-		// Simulate the scale-up path: clearDrainMarker already removed node 2's
+		// Simulate the scale-up path: clearMigrateMarker already removed node 2's
 		// marker in memory, but the persisted status still carries it.
 		cluster := stored.DeepCopy()
-		cluster.Status.Datanode.Draining = nil
+		cluster.Status.Datanode.Migrating = nil
 
-		if err := d.clearDrainState(context.Background(), cluster); err != nil {
-			t.Fatalf("clearDrainState() error = %v", err)
+		if err := d.clearMigrateState(context.Background(), cluster); err != nil {
+			t.Fatalf("clearMigrateState() error = %v", err)
 		}
-		if len(cluster.Status.Datanode.Draining) != 0 {
-			t.Fatalf("Draining = %#v, want empty", cluster.Status.Datanode.Draining)
+		if len(cluster.Status.Datanode.Migrating) != 0 {
+			t.Fatalf("Migrating = %#v, want empty", cluster.Status.Datanode.Migrating)
 		}
-		if cluster.Status.Datanode.DrainFailures != 0 {
-			t.Fatalf("DrainFailures = %d, want 0", cluster.Status.Datanode.DrainFailures)
+		if cluster.Status.Datanode.MigrateFailures != 0 {
+			t.Fatalf("MigrateFailures = %d, want 0", cluster.Status.Datanode.MigrateFailures)
 		}
 	})
 
@@ -1571,20 +1571,20 @@ func TestClearDrainStateUsesPersistedStatus(t *testing.T) {
 		_, d := newClient(stored)
 
 		cluster := stored.DeepCopy()
-		cluster.Status.Datanode.DrainFailures = 7
+		cluster.Status.Datanode.MigrateFailures = 7
 
-		if err := d.clearDrainState(context.Background(), cluster); err != nil {
-			t.Fatalf("clearDrainState() error = %v", err)
+		if err := d.clearMigrateState(context.Background(), cluster); err != nil {
+			t.Fatalf("clearMigrateState() error = %v", err)
 		}
 		// The persisted status is already clean, so the in-memory value is left
 		// alone (early return).
-		if cluster.Status.Datanode.DrainFailures != 7 {
-			t.Fatalf("DrainFailures = %d, want 7 (no-op when persisted status is clean)", cluster.Status.Datanode.DrainFailures)
+		if cluster.Status.Datanode.MigrateFailures != 7 {
+			t.Fatalf("MigrateFailures = %d, want 7 (no-op when persisted status is clean)", cluster.Status.Datanode.MigrateFailures)
 		}
 	})
 }
 
-func TestDrainNodeResubmitsWhenProcedureNotFound(t *testing.T) {
+func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	var submitCalls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method {
@@ -1612,16 +1612,16 @@ func TestDrainNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 		Build()
 	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
 
-	tracker := &drainTracker{proc: map[uint64]drainProc{7: {procedureID: "p-dead", status: common.ProcedureStateRunning}}}
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{7: {procedureID: "p-dead", status: common.ProcedureStateRunning}}}
 
 	// Polling the dead procedure drops it from the tracker and backs off.
-	drained, err := d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
-	if drained {
-		t.Fatal("drainNode() drained = true, want false")
+	migrated, err := d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if migrated {
+		t.Fatal("migrateNode() migrated = true, want false")
 	}
 	var retryErr *deployer.RetryError
 	if !errors.As(err, &retryErr) {
-		t.Fatalf("drainNode() error = %v, want *deployer.RetryError", err)
+		t.Fatalf("migrateNode() error = %v, want *deployer.RetryError", err)
 	}
 	if _, ok := tracker.get(7); ok {
 		t.Fatal("tracker still holds the dead procedure, want it dropped")
@@ -1630,13 +1630,13 @@ func TestDrainNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 		t.Fatalf("submit calls = %d, want 0 while polling the dead procedure", submitCalls)
 	}
 
-	// The next attempt (deadline cleared) must submit a fresh drain instead of
+	// The next attempt (deadline cleared) must submit a fresh migrate instead of
 	// polling the dead procedure.
-	cluster.Status.Datanode.DrainRetryAt = nil
-	cluster.Status.Datanode.DrainFailures = 0
-	_, err = d.drainNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	cluster.Status.Datanode.MigrateRetryAt = nil
+	cluster.Status.Datanode.MigrateFailures = 0
+	_, err = d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
 	if err == nil {
-		t.Fatal("drainNode() second call error = nil, want error")
+		t.Fatal("migrateNode() second call error = nil, want error")
 	}
 	if submitCalls != 1 {
 		t.Fatalf("submit calls = %d, want 1 (fresh resubmit)", submitCalls)

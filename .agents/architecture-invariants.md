@@ -42,7 +42,7 @@ PostSyncHooks() []Hook
 
 `Sync` is the entry point; `Generate` produces the desired objects; `Apply`
 reconciles them. A deployer that returns `deployer.ErrSyncNotReady` or
-`deployer.ErrDrainInProgress` is telling the controller to requeue without
+`deployer.ErrMigrateInProgress` is telling the controller to requeue without
 marking the cluster `Error` — preserve those semantics when adding new
 deployers or error paths.
 
@@ -53,14 +53,14 @@ extraNames...)`, producing `<cluster>-<kind>` (and `<cluster>-<kind>-<name>` for
 named components / datanode groups). PVCs are selected by the
 `app.greptime.io/component` label carrying that same name. Don't hand-roll
 names or labels — a mismatch between the generated name and the label breaks
-`Apply`, `CleanUp`, and drain tracking.
+`Apply`, `CleanUp`, and migrate tracking.
 
-## 5. Drain and rolling upgrade move one node at a time
+## 5. Migrate and rolling upgrade move one node at a time
 
-The datanode drain flow (scatter / rotate) migrates leader regions off exactly
+The datanode migrate flow (scatter / rotate) migrates leader regions off exactly
 one node before restarting that pod, so metasrv always has a schedulable
-target. `status.datanode.rollingUpgrade` and `status.datanode.draining` are the
-persisted progress: the rolling-upgrade phase and per-node drain procedure IDs
+target. `status.datanode.migrateRegion` and `status.datanode.migrating` are the
+persisted progress: the region-migration phase and per-node migrate procedure IDs
 are the keys that make a reconcile idempotent. Changing how those keys are
 computed (e.g. re-bucketing the rotate temp-group stages) silently re-triggers
 work on upgrade — keep the keys stable or migrate them explicitly.

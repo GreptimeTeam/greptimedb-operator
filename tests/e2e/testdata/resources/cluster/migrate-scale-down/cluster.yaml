@@ -1,7 +1,7 @@
 apiVersion: greptime.io/v1alpha1
 kind: GreptimeDBCluster
 metadata:
-  name: e2e-cluster-drain-scale-down
+  name: e2e-cluster-migrate-scale-down
   namespace: default
 spec:
   initializer:
@@ -17,12 +17,12 @@ spec:
       etcd:
         endpoints:
           - "etcd.etcd-cluster.svc.cluster.local:2379"
-        storeKeyPrefix: "e2e-cluster-drain-scale-down"
+        storeKeyPrefix: "e2e-cluster-migrate-scale-down"
   datanode:
     replicas: 3
-    rollingUpdate:
+    migrateRegionBeforeTermination:
       enabled: true
-      # The rolling-upgrade policy is unused for scale-down; drain always scatters.
+      # The rolling-upgrade policy is unused for scale-down; migrate always scatters.
       policy: scatter
     storage:
       fs:
@@ -30,7 +30,7 @@ spec:
   objectStorage:
     s3:
       bucket: greptimedb-bucket
-      root: e2e-cluster-drain-scale-down
+      root: e2e-cluster-migrate-scale-down
       region: ap-southeast-1
       endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
       secretName: s3-credentials

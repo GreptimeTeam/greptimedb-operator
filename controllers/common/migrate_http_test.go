@@ -38,29 +38,29 @@ func TestMain(m *testing.M) {
 	os.Exit(m.Run())
 }
 
-func TestSubmitDatanodeDrain(t *testing.T) {
+func TestSubmitDatanodeMigrate(t *testing.T) {
 	t.Run("success", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if r.URL.Path != datanodeDrainEndpoint {
 				t.Fatalf("unexpected path: %s", r.URL.Path)
 			}
-			var req drainDatanodeRequest
+			var req migrateDatanodeRequest
 			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 				t.Fatalf("failed to decode request: %v", err)
 			}
 			if req.NodeID != 7 {
 				t.Fatalf("node_id = %d, want 7", req.NodeID)
 			}
-			_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
+			_ = json.NewEncoder(w).Encode(migrateDatanodeResponse{ProcedureID: testProcedureID})
 		}))
 		defer srv.Close()
 
-		id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+		id, err := SubmitDatanodeMigrate(context.Background(), srv.URL, 7, nil)
 		if err != nil {
-			t.Fatalf("SubmitDatanodeDrain() error: %v", err)
+			t.Fatalf("SubmitDatanodeMigrate() error: %v", err)
 		}
 		if id != testProcedureID {
-			t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
+			t.Fatalf("SubmitDatanodeMigrate() = %q, want %q", id, testProcedureID)
 		}
 	})
 
@@ -70,9 +70,9 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 		}))
 		defer srv.Close()
 
-		_, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
-		if !errors.Is(err, ErrDatanodeDrainUnsupported) {
-			t.Fatalf("SubmitDatanodeDrain() error = %v, want ErrDatanodeDrainUnsupported", err)
+		_, err := SubmitDatanodeMigrate(context.Background(), srv.URL, 7, nil)
+		if !errors.Is(err, ErrDatanodeMigrateUnsupported) {
+			t.Fatalf("SubmitDatanodeMigrate() error = %v, want ErrDatanodeMigrateUnsupported", err)
 		}
 	})
 
@@ -80,13 +80,13 @@ func TestSubmitDatanodeDrain(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			w.Header().Set(greptimeDBErrCodeHeader, greptimeDBErrCodeIllegalState)
 			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "drain is running"})
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "migrate is running"})
 		}))
 		defer srv.Close()
 
-		_, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
-		if !errors.Is(err, ErrDatanodeDrainRunning) {
-			t.Fatalf("SubmitDatanodeDrain() error = %v, want ErrDatanodeDrainRunning", err)
+		_, err := SubmitDatanodeMigrate(context.Background(), srv.URL, 7, nil)
+		if !errors.Is(err, ErrDatanodeMigrateRunning) {
+			t.Fatalf("SubmitDatanodeMigrate() error = %v, want ErrDatanodeMigrateRunning", err)
 		}
 	})
 }
@@ -120,8 +120,8 @@ func TestProcedureStatusNotFound(t *testing.T) {
 	defer srv.Close()
 
 	_, _, err := ProcedureStatus(context.Background(), srv.URL, testProcedureID)
-	if !errors.Is(err, ErrDatanodeDrainProcedureNotFound) {
-		t.Fatalf("ProcedureStatus() error = %v, want ErrDatanodeDrainProcedureNotFound", err)
+	if !errors.Is(err, ErrDatanodeMigrateProcedureNotFound) {
+		t.Fatalf("ProcedureStatus() error = %v, want ErrDatanodeMigrateProcedureNotFound", err)
 	}
 }
 
@@ -139,7 +139,7 @@ func TestMarkDatanodeSchedulable(t *testing.T) {
 	}
 }
 
-func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
+func TestSubmitDatanodeMigrateRetriesNotLeader(t *testing.T) {
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -148,23 +148,23 @@ func TestSubmitDatanodeDrainRetriesNotLeader(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Error: "not leader"})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
+		_ = json.NewEncoder(w).Encode(migrateDatanodeResponse{ProcedureID: testProcedureID})
 	}))
 	defer srv.Close()
 
-	id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	id, err := SubmitDatanodeMigrate(context.Background(), srv.URL, 7, nil)
 	if err != nil {
-		t.Fatalf("SubmitDatanodeDrain() error: %v", err)
+		t.Fatalf("SubmitDatanodeMigrate() error: %v", err)
 	}
 	if id != testProcedureID {
-		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
+		t.Fatalf("SubmitDatanodeMigrate() = %q, want %q", id, testProcedureID)
 	}
 	if calls < 3 {
 		t.Fatalf("expected at least 3 attempts, got %d", calls)
 	}
 }
 
-func TestSubmitDatanodeDrainRetriesAcrossConnections(t *testing.T) {
+func TestSubmitDatanodeMigrateRetriesAcrossConnections(t *testing.T) {
 	// The meta Service routes per TCP connection, not per request. Model that
 	// routing rule: the first connection lands on a follower and returns
 	// "not leader", the second lands on the leader. With keep-alives disabled
@@ -176,7 +176,7 @@ func TestSubmitDatanodeDrainRetriesAcrossConnections(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
 			return
 		}
-		_ = json.NewEncoder(w).Encode(drainDatanodeResponse{ProcedureID: testProcedureID})
+		_ = json.NewEncoder(w).Encode(migrateDatanodeResponse{ProcedureID: testProcedureID})
 	}))
 	srv.Config.ConnState = func(_ net.Conn, state http.ConnState) {
 		if state == http.StateNew {
@@ -186,19 +186,19 @@ func TestSubmitDatanodeDrainRetriesAcrossConnections(t *testing.T) {
 	srv.Start()
 	defer srv.Close()
 
-	id, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	id, err := SubmitDatanodeMigrate(context.Background(), srv.URL, 7, nil)
 	if err != nil {
-		t.Fatalf("SubmitDatanodeDrain() error: %v", err)
+		t.Fatalf("SubmitDatanodeMigrate() error: %v", err)
 	}
 	if id != testProcedureID {
-		t.Fatalf("SubmitDatanodeDrain() = %q, want %q", id, testProcedureID)
+		t.Fatalf("SubmitDatanodeMigrate() = %q, want %q", id, testProcedureID)
 	}
 	if conns.Load() < 2 {
 		t.Fatalf("expected at least 2 connections, got %d", conns.Load())
 	}
 }
 
-func TestSubmitDatanodeDrainContextCancelledDuringRetryDelay(t *testing.T) {
+func TestSubmitDatanodeMigrateContextCancelledDuringRetryDelay(t *testing.T) {
 	old := metaHTTPRetryDelay
 	metaHTTPRetryDelay = time.Second
 	defer func() { metaHTTPRetryDelay = old }()
@@ -222,9 +222,9 @@ func TestSubmitDatanodeDrainContextCancelledDuringRetryDelay(t *testing.T) {
 		cancel()
 	}()
 
-	_, err := SubmitDatanodeDrain(ctx, srv.URL, 7, nil)
+	_, err := SubmitDatanodeMigrate(ctx, srv.URL, 7, nil)
 	if !errors.Is(err, context.Canceled) {
-		t.Fatalf("SubmitDatanodeDrain() error = %v, want context.Canceled", err)
+		t.Fatalf("SubmitDatanodeMigrate() error = %v, want context.Canceled", err)
 	}
 	if calls.Load() != 1 {
 		t.Fatalf("expected 1 request, got %d", calls.Load())
@@ -234,22 +234,22 @@ func TestSubmitDatanodeDrainContextCancelledDuringRetryDelay(t *testing.T) {
 func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
 	resp := &httpResponse{
 		statusCode: http.StatusInternalServerError,
-		body:       []byte(`{"code":1006,"error":"drain is running"}`),
+		body:       []byte(`{"code":1006,"error":"migrate is running"}`),
 	}
-	if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRunning) {
-		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeDrainRunning", err)
+	if err := metasrvErrorFromResponse(resp, "migrate datanode"); !errors.Is(err, ErrDatanodeMigrateRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeMigrateRunning", err)
 	}
 }
 
-func TestMetasrvErrorFromResponseNotLeaderIsNotDrainRunning(t *testing.T) {
+func TestMetasrvErrorFromResponseNotLeaderIsNotMigrateRunning(t *testing.T) {
 	// An HA metasrv follower returns HTTP 500 + IllegalState (1006) with a
-	// "not leader" message. It must not be classified as "drain already running".
+	// "not leader" message. It must not be classified as "migrate already running".
 	resp := &httpResponse{
 		statusCode: http.StatusInternalServerError,
 		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader, node addr: 10.244.3.102:3002"}`),
 	}
-	if err := metasrvErrorFromResponse(resp, "drain datanode"); errors.Is(err, ErrDatanodeDrainRunning) {
-		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeDrainRunning", err)
+	if err := metasrvErrorFromResponse(resp, "migrate datanode"); errors.Is(err, ErrDatanodeMigrateRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeMigrateRunning", err)
 	}
 }
 
@@ -264,14 +264,14 @@ func TestIsRetryableMetasrvErrorNotLeader(t *testing.T) {
 
 	resp = httpResponse{
 		statusCode: http.StatusInternalServerError,
-		body:       []byte(`{"code":1006,"error":"Another drain procedure is running for datanode: 2"}`),
+		body:       []byte(`{"code":1006,"error":"Another migrate procedure is running for datanode: 2"}`),
 	}
 	if isRetryableMetasrvError(resp) {
-		t.Fatal("isRetryableMetasrvError() = true for drain-running 1006, want false")
+		t.Fatal("isRetryableMetasrvError() = true for migrate-running 1006, want false")
 	}
 }
 
-func TestSubmitDatanodeDrainTransportErrorAfterNotLeader(t *testing.T) {
+func TestSubmitDatanodeMigrateTransportErrorAfterNotLeader(t *testing.T) {
 	var calls int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
@@ -286,33 +286,33 @@ func TestSubmitDatanodeDrainTransportErrorAfterNotLeader(t *testing.T) {
 	}))
 	defer srv.Close()
 
-	_, err := SubmitDatanodeDrain(context.Background(), srv.URL, 7, nil)
+	_, err := SubmitDatanodeMigrate(context.Background(), srv.URL, 7, nil)
 	if err == nil {
-		t.Fatal("SubmitDatanodeDrain() error = nil, want a transport error")
+		t.Fatal("SubmitDatanodeMigrate() error = nil, want a transport error")
 	}
 	if strings.Contains(err.Error(), "not leader") {
-		t.Fatalf("SubmitDatanodeDrain() returned a stale metasrv error: %v", err)
+		t.Fatalf("SubmitDatanodeMigrate() returned a stale metasrv error: %v", err)
 	}
 }
 
-func TestClassifyDrainError(t *testing.T) {
+func TestClassifyMigrateError(t *testing.T) {
 	tests := []struct {
 		name  string
 		err   error
-		class DrainErrorClass
+		class MigrateErrorClass
 	}{
-		{name: "nil", err: nil, class: DrainErrorNone},
-		{name: "transient", err: errors.New("connection reset"), class: DrainErrorTransient},
-		{name: "failed", err: ErrDatanodeDrainFailed, class: DrainErrorFailed},
-		{name: "running", err: ErrDatanodeDrainRunning, class: DrainErrorRunning},
-		{name: "unsupported", err: ErrDatanodeDrainUnsupported, class: DrainErrorUnsupported},
-		{name: "rejected", err: ErrDatanodeDrainRejected, class: DrainErrorRejected},
-		{name: "wrapped failed", err: fmt.Errorf("wrapped: %w", ErrDatanodeDrainFailed), class: DrainErrorFailed},
+		{name: "nil", err: nil, class: MigrateErrorNone},
+		{name: "transient", err: errors.New("connection reset"), class: MigrateErrorTransient},
+		{name: "failed", err: ErrDatanodeMigrateFailed, class: MigrateErrorFailed},
+		{name: "running", err: ErrDatanodeMigrateRunning, class: MigrateErrorRunning},
+		{name: "unsupported", err: ErrDatanodeMigrateUnsupported, class: MigrateErrorUnsupported},
+		{name: "rejected", err: ErrDatanodeMigrateRejected, class: MigrateErrorRejected},
+		{name: "wrapped failed", err: fmt.Errorf("wrapped: %w", ErrDatanodeMigrateFailed), class: MigrateErrorFailed},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if got := ClassifyDrainError(tt.err); got != tt.class {
-				t.Fatalf("ClassifyDrainError() = %v, want %v", got, tt.class)
+			if got := ClassifyMigrateError(tt.err); got != tt.class {
+				t.Fatalf("ClassifyMigrateError() = %v, want %v", got, tt.class)
 			}
 		})
 	}
@@ -324,8 +324,8 @@ func TestMetasrvErrorFromResponseRejected(t *testing.T) {
 			statusCode: code,
 			body:       []byte(`{"code":1003,"error":"bad request"}`),
 		}
-		if err := metasrvErrorFromResponse(resp, "drain datanode"); !errors.Is(err, ErrDatanodeDrainRejected) {
-			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want ErrDatanodeDrainRejected", code, err)
+		if err := metasrvErrorFromResponse(resp, "migrate datanode"); !errors.Is(err, ErrDatanodeMigrateRejected) {
+			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want ErrDatanodeMigrateRejected", code, err)
 		}
 	}
 }
@@ -336,12 +336,12 @@ func TestMetasrvErrorFromResponseRetryable4xx(t *testing.T) {
 			statusCode: code,
 			body:       []byte(`{"error":"retry later"}`),
 		}
-		err := metasrvErrorFromResponse(resp, "drain datanode")
-		if errors.Is(err, ErrDatanodeDrainRejected) {
-			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want not ErrDatanodeDrainRejected", code, err)
+		err := metasrvErrorFromResponse(resp, "migrate datanode")
+		if errors.Is(err, ErrDatanodeMigrateRejected) {
+			t.Fatalf("metasrvErrorFromResponse() for status %d = %v, want not ErrDatanodeMigrateRejected", code, err)
 		}
-		if ClassifyDrainError(err) != DrainErrorTransient {
-			t.Fatalf("ClassifyDrainError() for status %d = %v, want DrainErrorTransient", code, ClassifyDrainError(err))
+		if ClassifyMigrateError(err) != MigrateErrorTransient {
+			t.Fatalf("ClassifyMigrateError() for status %d = %v, want MigrateErrorTransient", code, ClassifyMigrateError(err))
 		}
 	}
 }

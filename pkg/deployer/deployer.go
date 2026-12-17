@@ -27,15 +27,15 @@ import (
 var (
 	ErrSyncNotReady = fmt.Errorf("the sync process is not ready")
 
-	// ErrDrainInProgress is returned by a deployer when a long-running operation
-	// (such as draining a datanode) has not finished yet. The controller requeues
+	// ErrMigrateInProgress is returned by a deployer when a long-running operation
+	// (such as migrating a datanode) has not finished yet. The controller requeues
 	// after a short delay without marking the cluster as errored.
-	ErrDrainInProgress = fmt.Errorf("drain is in progress")
+	ErrMigrateInProgress = fmt.Errorf("migrate is in progress")
 )
 
 // RetryError tells the controller to requeue after a specific delay without
 // treating the reconcile as failed. It lets a deployer apply a fine-grained
-// retry policy for one operation (e.g. a drain backoff) instead of relying on
+// retry policy for one operation (e.g. a migrate backoff) instead of relying on
 // the controller-runtime workqueue exponential backoff and Error phase flip.
 type RetryError struct {
 	After time.Duration

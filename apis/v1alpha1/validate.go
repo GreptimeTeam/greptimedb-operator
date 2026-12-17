@@ -159,8 +159,8 @@ func (in *GreptimeDBCluster) validateDatanodeGroups() error {
 			return fmt.Errorf("the datanode group name must be specified")
 		}
 
-		if datanode.IsEnableRollingUpdate() {
-			return fmt.Errorf("datanode group %q: rollingUpdate.enabled is not supported for datanodeGroups yet", datanode.GetName())
+		if datanode.IsMigrateRegionEnabled() {
+			return fmt.Errorf("datanode group %q: migrateRegionBeforeTermination.enabled is not supported for datanodeGroups yet", datanode.GetName())
 		}
 
 		if err := validateTomlConfig(datanode.GetConfig()); err != nil {
@@ -215,12 +215,12 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 
 	// Both scatter and rotate migrate leader regions and therefore require object
 	// storage.
-	if in.GetDatanode().IsEnableRollingUpdate() && !in.hasObjectStorage() {
-		return fmt.Errorf("datanode.rollingUpdate.enabled requires object storage (spec.objectStorage) to migrate regions")
+	if in.GetDatanode().IsMigrateRegionEnabled() && !in.hasObjectStorage() {
+		return fmt.Errorf("datanode.migrateRegionBeforeTermination.enabled requires object storage (spec.objectStorage) to migrate regions")
 	}
 
-	if dn := in.GetDatanode(); dn != nil && dn.RollingUpdate != nil && dn.RollingUpdate.Policy != "" && !dn.RollingUpdate.Enabled {
-		return fmt.Errorf("datanode.rollingUpdate.policy %s requires rollingUpdate.enabled to be true", dn.RollingUpdate.Policy)
+	if dn := in.GetDatanode(); dn != nil && dn.MigrateRegionBeforeTermination != nil && dn.MigrateRegionBeforeTermination.Policy != "" && !dn.MigrateRegionBeforeTermination.Enabled {
+		return fmt.Errorf("datanode.migrateRegionBeforeTermination.policy %s requires migrateRegionBeforeTermination.enabled to be true", dn.MigrateRegionBeforeTermination.Policy)
 	}
 
 	if err := validateTomlConfig(in.GetDatanode().GetConfig()); err != nil {

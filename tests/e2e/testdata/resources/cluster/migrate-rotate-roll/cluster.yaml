@@ -1,7 +1,7 @@
 apiVersion: greptime.io/v1alpha1
 kind: GreptimeDBCluster
 metadata:
-  name: e2e-cluster-drain-rotate-roll
+  name: e2e-cluster-migrate-rotate-roll
   namespace: default
 spec:
   initializer:
@@ -17,10 +17,10 @@ spec:
       etcd:
         endpoints:
           - "etcd.etcd-cluster.svc.cluster.local:2379"
-        storeKeyPrefix: "e2e-cluster-drain-rotate-roll"
+        storeKeyPrefix: "e2e-cluster-migrate-rotate-roll"
   datanode:
     replicas: 3
-    rollingUpdate:
+    migrateRegionBeforeTermination:
       enabled: true
       policy: rotate
       tempGroup: {}
@@ -30,7 +30,7 @@ spec:
   objectStorage:
     s3:
       bucket: greptimedb-bucket
-      root: e2e-cluster-drain-rotate-roll
+      root: e2e-cluster-migrate-rotate-roll
       region: ap-southeast-1
       endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
       secretName: s3-credentials

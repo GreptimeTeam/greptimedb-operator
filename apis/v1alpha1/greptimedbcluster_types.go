@@ -68,7 +68,7 @@ type MetaSpec struct {
 	// +optional
 	EnableRegionFailover *bool `json:"enableRegionFailover,omitempty"`
 
-	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategyt.
+	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy.
 	// +optional
 	RollingUpdate *appsv1.RollingUpdateDeployment `json:"rollingUpdate,omitempty"`
 }
@@ -332,7 +332,7 @@ type FrontendSpec struct {
 	// +optional
 	TLS *TLSSpec `json:"tls,omitempty"`
 
-	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategyt.
+	// RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy.
 	// +optional
 	RollingUpdate *appsv1.RollingUpdateDeployment `json:"rollingUpdate,omitempty"`
 
@@ -433,24 +433,24 @@ func (in *FrontendSpec) GetAuditLog() *AuditLogSpec {
 	return nil
 }
 
-// RollingUpdatePolicy defines how leader regions are placed when migrating
+// MigrateRegionPolicy defines how leader regions are placed when migrating
 // them off a datanode.
-type RollingUpdatePolicy string
+type MigrateRegionPolicy string
 
 const (
-	// RollingUpdatePolicyScatter submits the drain without a pinned target, so
+	// MigrateRegionPolicyScatter submits the migrate without a pinned target, so
 	// metasrv decides where to place the migrated regions.
-	RollingUpdatePolicyScatter RollingUpdatePolicy = "scatter"
+	MigrateRegionPolicyScatter MigrateRegionPolicy = "scatter"
 
-	// RollingUpdatePolicyRotate pins the migrated regions to the temp datanode
+	// MigrateRegionPolicyRotate pins the migrated regions to the temp datanode
 	// group so they can be rotated across nodes during a rolling upgrade. This
 	// is the default policy.
-	RollingUpdatePolicyRotate RollingUpdatePolicy = "rotate"
+	MigrateRegionPolicyRotate MigrateRegionPolicy = "rotate"
 )
 
-// DatanodeRollingUpdateSpec configures leader region migration off a datanode
-// before it is removed by a scale-down or restarted by a rolling update.
-type DatanodeRollingUpdateSpec struct {
+// MigrateRegionBeforeTerminationSpec configures leader region migration off a
+// datanode before it is removed by a scale-down or restarted by a rolling update.
+type MigrateRegionBeforeTerminationSpec struct {
 	// Enabled indicates whether to migrate leader regions off a datanode before
 	// it is removed by a scale-down or before its pod is restarted by a rolling
 	// update. It requires GreptimeDB >= v1.4.0 and is disabled by default.
@@ -459,13 +459,13 @@ type DatanodeRollingUpdateSpec struct {
 
 	// Policy defines how leader regions are placed when migrating. Rotate
 	// (default) pins regions to the temp datanode group for a rolling upgrade;
-	// Scatter submits the drain without a pinned target and lets metasrv decide
-	// the destination. Rotate deletes the temp group after draining its leaders,
+	// Scatter submits the migrate without a pinned target and lets metasrv decide
+	// the destination. Rotate deletes the temp group after migrating its leaders,
 	// so cleaning up the temp group's follower replicas requires
 	// meta.enableRegionFailover.
 	// +kubebuilder:validation:Enum=scatter;rotate
 	// +optional
-	Policy RollingUpdatePolicy `json:"policy,omitempty"`
+	Policy MigrateRegionPolicy `json:"policy,omitempty"`
 
 	// TempGroup configures the temporary datanode group used by the Rotate policy.
 	// The operator creates and manages the temp group automatically and there is
@@ -513,24 +513,19 @@ type DatanodeSpec struct {
 	// +optional
 	Storage *DatanodeStorageSpec `json:"storage,omitempty"`
 
-	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
+	// RollingUpdate is the StatefulSet rolling update configuration.
 	// We always use the `RollingUpdate` strategy.
-	//
-	// NOTE: this field was previously named `rollingUpdate`. The `rollingUpdate`
-	// name now refers to the leader-region migration configuration above. Update
-	// existing CRs that set `rollingUpdate.partition` or
-	// `rollingUpdate.maxUnavailable` to use `statefulSetRollingUpdate` instead.
 	// +optional
-	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
+	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
 
 	// StartNodeID is the start node id of the datanode.
 	// +optional
 	StartNodeID *int32 `json:"startNodeID,omitempty"`
 
-	// RollingUpdate configures leader region migration off the datanode before
-	// scale-down or rolling update.
+	// MigrateRegionBeforeTermination configures leader region migration off the
+	// datanode before scale-down or rolling update.
 	// +optional
-	RollingUpdate *DatanodeRollingUpdateSpec `json:"rollingUpdate,omitempty"`
+	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
 }
 
 var _ RoleSpec = &DatanodeSpec{}
@@ -596,19 +591,19 @@ func (in *DatanodeSpec) GetStartNodeID() *int32 {
 	return nil
 }
 
-// IsEnableRollingUpdate returns whether to migrate leader regions off the
+// IsMigrateRegionEnabled returns whether to migrate leader regions off the
 // datanode before scale-down or rolling update.
-func (in *DatanodeSpec) IsEnableRollingUpdate() bool {
-	return in != nil && in.RollingUpdate != nil && in.RollingUpdate.Enabled
+func (in *DatanodeSpec) IsMigrateRegionEnabled() bool {
+	return in != nil && in.MigrateRegionBeforeTermination != nil && in.MigrateRegionBeforeTermination.Enabled
 }
 
-// GetRollingUpdatePolicy returns the rolling update policy of the datanode.
-// It defaults to RollingUpdatePolicyRotate.
-func (in *DatanodeSpec) GetRollingUpdatePolicy() RollingUpdatePolicy {
-	if in != nil && in.RollingUpdate != nil && in.RollingUpdate.Policy != "" {
-		return in.RollingUpdate.Policy
+// GetMigrateRegionPolicy returns the migrate-region policy of the datanode.
+// It defaults to MigrateRegionPolicyRotate.
+func (in *DatanodeSpec) GetMigrateRegionPolicy() MigrateRegionPolicy {
+	if in != nil && in.MigrateRegionBeforeTermination != nil && in.MigrateRegionBeforeTermination.Policy != "" {
+		return in.MigrateRegionBeforeTermination.Policy
 	}
-	return RollingUpdatePolicyRotate
+	return MigrateRegionPolicyRotate
 }
 
 // FlownodeSpec is the specification for flownode component.
@@ -627,10 +622,10 @@ type FlownodeSpec struct {
 	// +optional
 	HTTPPort int32 `json:"httpPort,omitempty"`
 
-	// StatefulSetRollingUpdate is the StatefulSet rolling update configuration.
+	// RollingUpdate is the StatefulSet rolling update configuration.
 	// We always use the `RollingUpdate` strategy.
 	// +optional
-	StatefulSetRollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"statefulSetRollingUpdate,omitempty"`
+	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
 
 	// StartNodeID is the start node id of the flownode.
 	// +optional
@@ -1130,59 +1125,60 @@ type MetaStatus struct {
 	MaintenanceMode bool `json:"maintenanceMode"`
 }
 
-// DatanodeDrainStatus is the status of draining a datanode.
-type DatanodeDrainStatus struct {
-	// NodeID is the GreptimeDB datanode node ID being drained.
+// DatanodeMigrateStatus is the status of migrating a datanode.
+type DatanodeMigrateStatus struct {
+	// NodeID is the GreptimeDB datanode node ID being migrated.
 	NodeID uint64 `json:"nodeId"`
 
-	// ProcedureID is the ID of the drain procedure submitted to metasrv.
+	// ProcedureID is the ID of the migrate procedure submitted to metasrv.
 	// +optional
 	ProcedureID string `json:"procedureId,omitempty"`
 
-	// Status is the current state of the drain procedure, e.g. Running, Done, Failed.
+	// Status is the current state of the migrate procedure, e.g. Running, Done, Failed.
 	// +optional
 	Status string `json:"status,omitempty"`
 }
 
-// RollingUpgradePhase is the phase of a Rotate-policy rolling upgrade.
-type RollingUpgradePhase string
+// DatanodeMigrateRegionPhase is the phase of a Rotate-policy region migration.
+type DatanodeMigrateRegionPhase string
 
 const (
-	// RollingUpgradePhasePrepareTemp means the operator is waiting for the
+	// DatanodeMigrateRegionPhasePrepareTemp means the operator is waiting for the
 	// auto-generated temp datanode group to become ready before starting the
-	// first drain.
-	RollingUpgradePhasePrepareTemp RollingUpgradePhase = "PrepareTemp"
+	// first migrate.
+	DatanodeMigrateRegionPhasePrepareTemp DatanodeMigrateRegionPhase = "PrepareTemp"
 
-	// RollingUpgradePhaseDrain means the current datanode's leader regions are
+	// DatanodeMigrateRegionPhaseMigrate means the current datanode's leader regions are
 	// being migrated to the next node.
-	RollingUpgradePhaseDrain RollingUpgradePhase = "Drain"
+	DatanodeMigrateRegionPhaseMigrate DatanodeMigrateRegionPhase = "Migrate"
 
-	// RollingUpgradePhaseUpgrade means the current datanode has been drained and
+	// DatanodeMigrateRegionPhaseUpgrade means the current datanode has been migrated and
 	// is being restarted with the new version.
-	RollingUpgradePhaseUpgrade RollingUpgradePhase = "Upgrade"
+	DatanodeMigrateRegionPhaseUpgrade DatanodeMigrateRegionPhase = "Upgrade"
 
-	// RollingUpgradePhaseCleanup means the temp group has been drained and its
+	// DatanodeMigrateRegionPhaseCleanup means the temp group has been migrated and its
 	// resources are being deleted.
-	RollingUpgradePhaseCleanup RollingUpgradePhase = "Cleanup"
+	DatanodeMigrateRegionPhaseCleanup DatanodeMigrateRegionPhase = "Cleanup"
 )
 
-// DatanodeRollingUpgrade tracks the progress of a Rotate-policy rolling upgrade.
-type DatanodeRollingUpgrade struct {
+// DatanodeMigrateRegion tracks the progress of a Rotate-policy region migration
+// during a rolling upgrade.
+type DatanodeMigrateRegion struct {
 	// Ordinal is the formal datanode ordinal being processed, counted from
-	// replicas-1 down to 0. -1 means the temp group is being drained to the last
+	// replicas-1 down to 0. -1 means the temp group is being migrated to the last
 	// formal node.
 	Ordinal int32 `json:"ordinal"`
 
-	// Phase is the current phase of the rolling upgrade.
+	// Phase is the current phase of the region migration.
 	// +optional
-	Phase RollingUpgradePhase `json:"phase,omitempty"`
+	Phase DatanodeMigrateRegionPhase `json:"phase,omitempty"`
 
-	// Policy records the rolling update policy that started this rollout, so an
+	// Policy records the migrate-region policy that started this rollout, so an
 	// in-flight rollout keeps its original strategy even if the default policy
 	// changes across operator upgrades. It is empty for rollouts started before
 	// this field existed; those used the previous Scatter default.
 	// +optional
-	Policy RollingUpdatePolicy `json:"policy,omitempty"`
+	Policy MigrateRegionPolicy `json:"policy,omitempty"`
 }
 
 // DatanodeStatus is the status of datanode node.
@@ -1193,30 +1189,30 @@ type DatanodeStatus struct {
 	// ReadyReplicas is the number of ready replicas of the datanode.
 	ReadyReplicas int32 `json:"readyReplicas"`
 
-	// Draining lists the datanodes that are currently being drained, plus any
-	// nodes whose drain already completed during the current scale-down. The
+	// Migrating lists the datanodes that are currently being migrated, plus any
+	// nodes whose migrate already completed during the current scale-down. The
 	// completed entries (status Done) are kept so a multi-node scale-down does
-	// not resubmit a drain for a node it has already drained; they are cleared
+	// not resubmit a migrate for a node it has already migrated; they are cleared
 	// once the operation finishes.
 	// +optional
-	Draining []DatanodeDrainStatus `json:"draining,omitempty"`
+	Migrating []DatanodeMigrateStatus `json:"migrating,omitempty"`
 
-	// DrainFailures counts consecutive drain failures for the current drain
+	// MigrateFailures counts consecutive migrate failures for the current migrate
 	// operation. It drives the retry backoff and is persisted so the backoff
-	// survives an operator restart. It resets to zero once a node drains.
+	// survives an operator restart. It resets to zero once a node migrates.
 	// +optional
-	DrainFailures int32 `json:"drainFailures,omitempty"`
+	MigrateFailures int32 `json:"migrateFailures,omitempty"`
 
-	// DrainRetryAt is the earliest time the next drain submission is allowed.
+	// MigrateRetryAt is the earliest time the next migrate submission is allowed.
 	// It is persisted so the backoff deadline survives an operator restart and
 	// holds even when a status write immediately re-enqueues the cluster.
 	// +optional
-	DrainRetryAt *metav1.Time `json:"drainRetryAt,omitempty"`
+	MigrateRetryAt *metav1.Time `json:"migrateRetryAt,omitempty"`
 
-	// RollingUpgrade is the progress of a Rotate-policy rolling upgrade. It is
+	// MigrateRegion is the progress of a Rotate-policy region migration. It is
 	// set while a rolling upgrade with a temp datanode group is in progress.
 	// +optional
-	RollingUpgrade *DatanodeRollingUpgrade `json:"rollingUpgrade,omitempty"`
+	MigrateRegion *DatanodeMigrateRegion `json:"migrateRegion,omitempty"`
 }
 
 // FlownodeStatus is the status of flownode node.
@@ -1251,7 +1247,7 @@ func (in *GreptimeDBClusterStatus) SetCondition(condition Condition) {
 // +kubebuilder:printcolumn:name="DATANODE",type="integer",JSONPath=".status.datanode.readyReplicas"
 // +kubebuilder:printcolumn:name="META",type="integer",JSONPath=".status.meta.readyReplicas"
 // +kubebuilder:printcolumn:name="FLOWNODE",type="integer",JSONPath=".status.flownode.readyReplicas"
-// +kubebuilder:printcolumn:name="DRAINING",type="string",JSONPath=".status.datanode.draining[*].nodeId"
+// +kubebuilder:printcolumn:name="MIGRATING",type="string",JSONPath=".status.datanode.migrating[*].nodeId"
 // +kubebuilder:printcolumn:name="PHASE",type=string,JSONPath=".status.clusterPhase"
 // +kubebuilder:printcolumn:name="VERSION",type=string,JSONPath=".status.version"
 // +kubebuilder:printcolumn:name="AGE",type=date,JSONPath=".metadata.creationTimestamp"

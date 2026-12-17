@@ -46,7 +46,7 @@ func (in *GreptimeDBCluster) SetDefaults() error {
 	}
 
 	// Default the Rotate policy's temp group so it can be omitted in the CR.
-	in.defaultRollingUpdateTempGroup()
+	in.defaultMigrateRegionTempGroup()
 
 	// Set the default config merge strategy to ConfigMergeStrategyInjectedDataFirst.
 	in.Spec.ConfigMergeStrategy = ConfigMergeStrategyInjectedDataFirst
@@ -54,20 +54,21 @@ func (in *GreptimeDBCluster) SetDefaults() error {
 	return nil
 }
 
-// defaultRollingUpdateTempGroup defaults the temp group for the Datanode rolling
-// update. The effective policy is resolved via GetRollingUpdatePolicy (which
-// defaults to Rotate) instead of persisting an explicit policy, so a cluster
-// that never set one can still disable rolling update later without tripping
-// the "policy requires enabled" validation.
+// defaultMigrateRegionTempGroup defaults the temp group for the Datanode
+// migrate-region-before-termination configuration. The effective policy is
+// resolved via GetMigrateRegionPolicy (which defaults to Rotate) instead of
+// persisting an explicit policy, so a cluster that never set one can still
+// disable region migration later without tripping the "policy requires enabled"
+// validation.
 // The temp group always runs a single replica and inherits the formal datanode
 // template, so an empty tempGroup is a valid configuration.
-func (in *GreptimeDBCluster) defaultRollingUpdateTempGroup() {
+func (in *GreptimeDBCluster) defaultMigrateRegionTempGroup() {
 	dn := in.GetDatanode()
-	if dn == nil || dn.RollingUpdate == nil || !dn.RollingUpdate.Enabled {
+	if dn == nil || dn.MigrateRegionBeforeTermination == nil || !dn.MigrateRegionBeforeTermination.Enabled {
 		return
 	}
-	if dn.GetRollingUpdatePolicy() == RollingUpdatePolicyRotate && dn.RollingUpdate.TempGroup == nil {
-		dn.RollingUpdate.TempGroup = &TempDatanodeGroupSpec{}
+	if dn.GetMigrateRegionPolicy() == MigrateRegionPolicyRotate && dn.MigrateRegionBeforeTermination.TempGroup == nil {
+		dn.MigrateRegionBeforeTermination.TempGroup = &TempDatanodeGroupSpec{}
 	}
 }
 
@@ -281,10 +282,10 @@ func (in *GreptimeDBCluster) defaultDatanode() *DatanodeSpec {
 			Logging:  &LoggingSpec{},
 			Tracing:  &TracingSpec{},
 		},
-		RPCPort:                  DefaultRPCPort,
-		HTTPPort:                 DefaultHTTPPort,
-		Storage:                  defaultDatanodeStorage(),
-		StatefulSetRollingUpdate: defaultRollingUpdateForStatefulSet(),
+		RPCPort:       DefaultRPCPort,
+		HTTPPort:      DefaultHTTPPort,
+		Storage:       defaultDatanodeStorage(),
+		RollingUpdate: defaultRollingUpdateForStatefulSet(),
 	}
 
 	if in.GetDatanode().GetReplicas() == nil {
