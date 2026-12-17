@@ -31,6 +31,7 @@ import (
 	"k8s.io/klog/v2/textlogger"
 	podmetricsv1beta1 "k8s.io/metrics/pkg/apis/metrics/v1beta1"
 	ctrl "sigs.k8s.io/controller-runtime"
+	"sigs.k8s.io/controller-runtime/pkg/cache"
 	"sigs.k8s.io/controller-runtime/pkg/healthz"
 	metricsserver "sigs.k8s.io/controller-runtime/pkg/metrics/server"
 	"sigs.k8s.io/controller-runtime/pkg/webhook"
@@ -72,6 +73,24 @@ func init() {
 	// +kubebuilder:scaffold:scheme
 }
 
+// buildCacheOptions returns cache options that restrict the manager cache to the
+// given namespaces. An empty list means watch all namespaces, preserving the
+// previous cluster-scoped behavior.
+func buildCacheOptions(namespaces []string) cache.Options {
+	if len(namespaces) == 0 {
+		return cache.Options{}
+	}
+
+	defaultNamespaces := make(map[string]cache.Config, len(namespaces))
+	for _, ns := range namespaces {
+		if ns == "" {
+			continue
+		}
+		defaultNamespaces[ns] = cache.Config{}
+	}
+	return cache.Options{DefaultNamespaces: defaultNamespaces}
+}
+
 func NewOperatorCommand() *cobra.Command {
 	o := options.NewDefaultOptions()
 
@@ -91,6 +110,7 @@ func NewOperatorCommand() *cobra.Command {
 				RenewDeadline:          &o.RenewDeadline,
 				RetryPeriod:            &o.RetryPeriod,
 				LeaderElectionID:       leaderElectionID,
+				Cache:                  buildCacheOptions(o.WatchNamespaces),
 				Metrics: metricsserver.Options{
 					BindAddress: o.MetricsAddr,
 				},

@@ -43,6 +43,10 @@ spec:
         - greptimedb-operator
         args:
         - --enable-leader-election
+        # Uncomment to restrict reconciliation to specific namespaces.
+        # The operator keeps cluster-scoped RBAC but only watches these namespaces.
+        # Specify multiple times or as a comma-separated list.
+        # - --watch-namespaces=tenant-a,tenant-b
         image: controller:latest
         imagePullPolicy: IfNotPresent
         name: manager
