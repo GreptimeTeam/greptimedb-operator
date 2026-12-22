@@ -78,7 +78,7 @@ func TestSubmitDatanodeMigrate(t *testing.T) {
 
 	t.Run("already running", func(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set(greptimeDBErrCodeHeader, greptimeDBErrCodeIllegalState)
+			w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeIllegalState))
 			w.WriteHeader(http.StatusInternalServerError)
 			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "migrate is running"})
 		}))
@@ -144,8 +144,9 @@ func TestSubmitDatanodeMigrateRetriesNotLeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls < 3 {
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Error: "not leader"})
+			w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeNotLeader))
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeNotLeader, Error: "not leader"})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(migrateDatanodeResponse{ProcedureID: testProcedureID})
@@ -172,8 +173,9 @@ func TestSubmitDatanodeMigrateRetriesAcrossConnections(t *testing.T) {
 	var conns atomic.Int32
 	srv := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if conns.Load() == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
+			w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeNotLeader))
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeNotLeader, Error: "not leader"})
 			return
 		}
 		_ = json.NewEncoder(w).Encode(migrateDatanodeResponse{ProcedureID: testProcedureID})
@@ -209,8 +211,9 @@ func TestSubmitDatanodeMigrateContextCancelledDuringRetryDelay(t *testing.T) {
 		if calls.Add(1) == 1 {
 			close(firstResponseSent)
 		}
-		w.WriteHeader(http.StatusInternalServerError)
-		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "not leader"})
+		w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeNotLeader))
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeNotLeader, Error: "not leader"})
 	}))
 	defer srv.Close()
 
@@ -241,28 +244,8 @@ func TestMetasrvErrorFromResponseIllegalStateBody(t *testing.T) {
 	}
 }
 
-func TestMetasrvErrorFromResponseNotLeaderIsNotMigrateRunning(t *testing.T) {
-	// An HA metasrv follower returns HTTP 500 + IllegalState (1006) with a
-	// "not leader" message. It must not be classified as "migrate already running".
-	resp := &httpResponse{
-		statusCode: http.StatusInternalServerError,
-		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader, node addr: 10.244.3.102:3002"}`),
-	}
-	if err := metasrvErrorFromResponse(resp, "migrate datanode"); errors.Is(err, ErrDatanodeMigrateRunning) {
-		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeMigrateRunning", err)
-	}
-}
-
-func TestIsRetryableMetasrvErrorNotLeader(t *testing.T) {
+func TestIsRetryableMetasrvErrorIllegalState(t *testing.T) {
 	resp := httpResponse{
-		statusCode: http.StatusInternalServerError,
-		body:       []byte(`{"code":1006,"error":"The requested meta node is not leader"}`),
-	}
-	if !isRetryableMetasrvError(resp) {
-		t.Fatal("isRetryableMetasrvError() = false for not-leader 1006, want true")
-	}
-
-	resp = httpResponse{
 		statusCode: http.StatusInternalServerError,
 		body:       []byte(`{"code":1006,"error":"Another migrate procedure is running for datanode: 2"}`),
 	}
@@ -276,8 +259,9 @@ func TestSubmitDatanodeMigrateTransportErrorAfterNotLeader(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls++
 		if calls == 1 {
-			w.WriteHeader(http.StatusInternalServerError)
-			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Error: "not leader"})
+			w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeNotLeader))
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeNotLeader, Error: "not leader"})
 			return
 		}
 		// Simulate a connection reset for every subsequent attempt: the client
@@ -343,5 +327,131 @@ func TestMetasrvErrorFromResponseRetryable4xx(t *testing.T) {
 		if ClassifyMigrateError(err) != MigrateErrorTransient {
 			t.Fatalf("ClassifyMigrateError() for status %d = %v, want MigrateErrorTransient", code, ClassifyMigrateError(err))
 		}
+	}
+}
+
+func TestProcedureStatusNotFoundResourceNotFound(t *testing.T) {
+	// Newer metasrv reports a missing procedure with ResourceNotFound (1013).
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeResourceNotFound))
+		w.WriteHeader(http.StatusNotFound)
+		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeResourceNotFound, Error: "Procedure not found: " + testProcedureID})
+	}))
+	defer srv.Close()
+
+	_, _, err := ProcedureStatus(context.Background(), srv.URL, testProcedureID)
+	if !errors.Is(err, ErrDatanodeMigrateProcedureNotFound) {
+		t.Fatalf("ProcedureStatus() error = %v, want ErrDatanodeMigrateProcedureNotFound", err)
+	}
+}
+
+func TestIsRetryableMetasrvErrorNotLeaderCode(t *testing.T) {
+	resp := httpResponse{
+		statusCode: http.StatusServiceUnavailable,
+		header:     http.Header{greptimeDBErrCodeHeader: []string{fmt.Sprint(greptimeDBErrCodeNotLeader)}},
+		body:       []byte(`{"code":1012,"error":"The requested meta node is not leader"}`),
+	}
+	if !isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = false for NotLeader 1012, want true")
+	}
+
+	resp = httpResponse{
+		statusCode: http.StatusServiceUnavailable,
+		body:       []byte(`{"code":1012,"error":"The requested meta node is not leader"}`),
+	}
+	if !isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = false for NotLeader 1012 (body only), want true")
+	}
+}
+
+func TestMetasrvErrorFromResponseNotLeaderCodeIsNotMigrateRunning(t *testing.T) {
+	resp := &httpResponse{
+		statusCode: http.StatusServiceUnavailable,
+		header:     http.Header{greptimeDBErrCodeHeader: []string{fmt.Sprint(greptimeDBErrCodeNotLeader)}},
+		body:       []byte(`{"code":1012,"error":"The requested meta node is not leader, node addr: 10.244.3.102:3002"}`),
+	}
+	if err := metasrvErrorFromResponse(resp, "migrate datanode"); errors.Is(err, ErrDatanodeMigrateRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeMigrateRunning", err)
+	}
+}
+
+func TestSetMaintenanceModeRetriesNotLeader(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		if calls < 3 {
+			w.Header().Set(greptimeDBErrCodeHeader, fmt.Sprint(greptimeDBErrCodeNotLeader))
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: greptimeDBErrCodeNotLeader, Error: "The requested meta node is not leader, node addr: 10.0.0.1:3002"})
+			return
+		}
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv.Close()
+
+	if err := SetMaintenanceMode(srv.URL, true); err != nil {
+		t.Fatalf("SetMaintenanceMode() error: %v", err)
+	}
+	if calls < 3 {
+		t.Fatalf("expected at least 3 attempts, got %d", calls)
+	}
+}
+
+func TestSetMaintenanceModeSurfacesNonLeaderFailure(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusInternalServerError)
+		_ = json.NewEncoder(w).Encode(metasrvErrorBody{Code: 1006, Error: "illegal state"})
+	}))
+	defer srv.Close()
+
+	if err := SetMaintenanceMode(srv.URL, true); err == nil {
+		t.Fatal("SetMaintenanceMode() error = nil, want a non-OK status error")
+	}
+}
+
+func TestIsRetryableMetasrvErrorRetryHint(t *testing.T) {
+	// The retry hint is the single retry-policy signal. metasrv returns
+	// IllegalState (1006) for both the transient RetryLater and the business
+	// DrainDatanodeRunning, distinguished by the hint.
+	resp := httpResponse{
+		statusCode: http.StatusInternalServerError,
+		header:     http.Header{},
+		body:       []byte(`{"code":1006,"error":"Expected to retry later"}`),
+	}
+	resp.header.Set(greptimeDBErrRetryHintHeader, retryHintRetryable)
+	if !isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = false for retryable hint, want true")
+	}
+
+	resp.header.Set(greptimeDBErrRetryHintHeader, retryHintNonRetryable)
+	if isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = true for non_retryable hint, want false")
+	}
+
+	// No hint (older metasrv): fall back to the status code, so a 1006 stays a
+	// business rejection.
+	resp.header = nil
+	if isRetryableMetasrvError(resp) {
+		t.Fatal("isRetryableMetasrvError() = true for 1006 without a hint, want false")
+	}
+}
+
+func TestMetasrvErrorFromResponseRetryableHintIsNotMigrateRunning(t *testing.T) {
+	resp := &httpResponse{
+		statusCode: http.StatusInternalServerError,
+		header:     http.Header{},
+		body:       []byte(`{"code":1006,"error":"Expected to retry later"}`),
+	}
+	resp.header.Set(greptimeDBErrRetryHintHeader, retryHintRetryable)
+	if err := metasrvErrorFromResponse(resp, "migrate datanode"); errors.Is(err, ErrDatanodeMigrateRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want NOT ErrDatanodeMigrateRunning", err)
+	}
+	if ClassifyMigrateError(metasrvErrorFromResponse(resp, "migrate datanode")) != MigrateErrorTransient {
+		t.Fatal("metasrvErrorFromResponse() for retryable 1006 should classify as transient")
+	}
+
+	resp.header.Set(greptimeDBErrRetryHintHeader, retryHintNonRetryable)
+	if err := metasrvErrorFromResponse(resp, "migrate datanode"); !errors.Is(err, ErrDatanodeMigrateRunning) {
+		t.Fatalf("metasrvErrorFromResponse() error = %v, want ErrDatanodeMigrateRunning", err)
 	}
 }

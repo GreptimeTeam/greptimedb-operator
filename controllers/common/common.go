@@ -20,9 +20,7 @@ import (
 	"net/http"
 	"os"
 	"strings"
-	"time"
 
-	"github.com/avast/retry-go"
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
@@ -339,7 +337,10 @@ func GetMetaHTTPServiceURL(cluster *v1alpha1.GreptimeDBCluster) string {
 	return fmt.Sprintf("http://%s.%s:%d", ResourceName(cluster.GetName(), v1alpha1.MetaRoleKind), cluster.GetNamespace(), cluster.Spec.Meta.HTTPPort)
 }
 
-// SetMaintenanceMode requests the metasrv to set the maintenance mode.
+// SetMaintenanceMode requests the metasrv to set the maintenance mode. The
+// request is retried until it lands on the metasrv leader: with HA metasrv
+// (meta.replicas > 1) followers reject admin writes with NotLeader (1012), and
+// the meta ClusterIP service balances across all pods.
 func SetMaintenanceMode(metaHTTPServiceURL string, enabled bool) error {
 	var endpoint = map[bool]string{
 		true:  "/admin/maintenance/enable",
@@ -349,27 +350,14 @@ func SetMaintenanceMode(metaHTTPServiceURL string, enabled bool) error {
 	// Related to: https://docs.greptime.com/user-guide/deployments-administration/maintenance/maintenance-mode/#managing-maintenance-mode
 	requestURL := metaHTTPServiceURL + endpoint[enabled]
 
-	operation := func() error {
-		rsp, err := http.Post(requestURL, "application/json", nil)
-		if err != nil {
-			return err
-		}
-		defer rsp.Body.Close()
-
-		if rsp.StatusCode != http.StatusOK {
-			return fmt.Errorf("failed to request metasrv '%s' for set maintenance mode '%v', status code: %d", requestURL, enabled, rsp.StatusCode)
-		}
-
-		return nil
+	resp, err := doHTTP(context.Background(), http.MethodPost, requestURL, nil, "")
+	if err != nil {
+		klog.Errorf("Failed to set maintenance mode to '%v' by requesting metasrv '%s': %v", enabled, metaHTTPServiceURL, err)
+		return err
 	}
 
-	// The server may not be ready to accept the request, so we retry a few times.
-	if err := retry.Do(
-		operation,
-		retry.Attempts(5),
-		retry.Delay(1*time.Second),
-		retry.DelayType(retry.FixedDelay),
-	); err != nil {
+	if resp.statusCode != http.StatusOK {
+		err := fmt.Errorf("failed to set maintenance mode '%v' at '%s': status %d: %s", enabled, requestURL, resp.statusCode, strings.TrimSpace(string(resp.body)))
 		klog.Errorf("Failed to set maintenance mode to '%v' by requesting metasrv '%s': %v", enabled, metaHTTPServiceURL, err)
 		return err
 	}

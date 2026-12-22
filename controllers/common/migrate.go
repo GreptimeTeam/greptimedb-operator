@@ -40,17 +40,32 @@ const (
 
 	// greptimeDBErrCodeIllegalState matches common_error::StatusCode::IllegalState (1006),
 	// which metasrv returns when a datanode migrate is already running.
-	greptimeDBErrCodeIllegalState = "1006"
-
-	// greptimeDBErrCodeIllegalStateValue is the numeric form of
-	// greptimeDBErrCodeIllegalState, used when the error code arrives in the JSON
-	// body instead of the response header.
-	greptimeDBErrCodeIllegalStateValue uint32 = 1006
+	greptimeDBErrCodeIllegalState uint32 = 1006
 
 	// greptimeDBErrCodeInvalidArguments is metasrv's StatusCode::InvalidArguments
-	// (1004). For the procedure status endpoint it means the procedure no longer
-	// exists (it was garbage-collected after finishing or failing).
+	// (1004). Before ResourceNotFound existed, the procedure status endpoint used
+	// it to report a procedure that no longer exists (it was garbage-collected
+	// after finishing or failing).
 	greptimeDBErrCodeInvalidArguments uint32 = 1004
+
+	// greptimeDBErrCodeNotLeader matches common_error::StatusCode::NotLeader (1012),
+	// which metasrv returns when an HA metasrv follower rejects an admin write.
+	greptimeDBErrCodeNotLeader uint32 = 1012
+
+	// greptimeDBErrCodeResourceNotFound matches common_error::StatusCode::ResourceNotFound (1013),
+	// which metasrv returns when a procedure no longer exists.
+	greptimeDBErrCodeResourceNotFound uint32 = 1013
+
+	// greptimeDBErrRetryHintHeader carries the per-instance retry policy on metasrv
+	// admin error responses, mirroring the gRPC x-greptime-err-retry-hint metadata.
+	// It is the single retry-policy signal: the status code only describes the
+	// error category.
+	greptimeDBErrRetryHintHeader = "x-greptime-err-retry-hint"
+
+	// Retry hint values emitted by metasrv.
+	retryHintRetryable              = "retryable"
+	retryHintRetryAfterRouteRefresh = "retry_after_route_refresh"
+	retryHintNonRetryable           = "non_retryable"
 
 	// metaHTTPServiceTimeout bounds each metasrv admin HTTP request. Migrates can
 	// run for minutes, but a single HTTP call must not hang forever.
@@ -243,20 +258,46 @@ type httpResponse struct {
 	body       []byte
 }
 
-// isNotLeaderError reports whether a metasrv error response is the transient
-// "not leader" rejection returned by an HA metasrv follower.
-func isNotLeaderError(body []byte) bool {
-	return strings.Contains(strings.ToLower(string(body)), "not leader")
-}
-
-// hasIllegalStateCode reports whether the response carries metasrv's IllegalState
-// (1006) code, either as the x-greptime-err-code header or in the JSON body.
-func hasIllegalStateCode(resp httpResponse) bool {
-	if resp.header.Get(greptimeDBErrCodeHeader) == greptimeDBErrCodeIllegalState {
+// hasErrorCode reports whether the response carries the given metasrv error code,
+// either as the x-greptime-err-code header or in the JSON body. The header value
+// is the decimal string form of the numeric code.
+func hasErrorCode(resp httpResponse, code uint32) bool {
+	if resp.header.Get(greptimeDBErrCodeHeader) == fmt.Sprint(code) {
 		return true
 	}
 	var body metasrvErrorBody
-	return json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeIllegalStateValue
+	return json.Unmarshal(resp.body, &body) == nil && body.Code == code
+}
+
+// hasIllegalStateCode reports whether the response carries metasrv's IllegalState
+// (1006) code.
+func hasIllegalStateCode(resp httpResponse) bool {
+	return hasErrorCode(resp, greptimeDBErrCodeIllegalState)
+}
+
+// hasNotLeaderCode reports whether the response carries metasrv's NotLeader
+// (1012) code.
+func hasNotLeaderCode(resp httpResponse) bool {
+	return hasErrorCode(resp, greptimeDBErrCodeNotLeader)
+}
+
+// hasResourceNotFoundCode reports whether the response carries metasrv's
+// ResourceNotFound (1013) code.
+func hasResourceNotFoundCode(resp httpResponse) bool {
+	return hasErrorCode(resp, greptimeDBErrCodeResourceNotFound)
+}
+
+// isRetryableHint reports whether the response carries a retry hint that says
+// another attempt may succeed. It returns false when the header is absent, so
+// callers can fall back to the status-code classification for older metasrv
+// versions that do not emit the hint.
+func isRetryableHint(resp httpResponse) bool {
+	switch resp.header.Get(greptimeDBErrRetryHintHeader) {
+	case retryHintRetryable, retryHintRetryAfterRouteRefresh:
+		return true
+	default:
+		return false
+	}
 }
 
 // SubmitDatanodeMigrate submits an asynchronous migrate for the datanode identified by
@@ -304,8 +345,12 @@ func ProcedureStatus(ctx context.Context, metaHTTPServiceURL, procedureID string
 }
 
 // isProcedureNotFound reports whether a non-OK procedure status response means
-// the procedure no longer exists (metasrv garbage-collected it).
+// the procedure no longer exists (metasrv garbage-collected it). Newer metasrv
+// returns ResourceNotFound (1013); older versions reused InvalidArguments (1004).
 func isProcedureNotFound(resp *httpResponse) bool {
+	if hasResourceNotFoundCode(*resp) {
+		return true
+	}
 	var body metasrvErrorBody
 	return json.Unmarshal(resp.body, &body) == nil && body.Code == greptimeDBErrCodeInvalidArguments
 }
@@ -443,19 +488,28 @@ func doHTTP(ctx context.Context, method, requestURL string, newBody func() io.Re
 // isRetryableMetasrvError reports whether a non-2xx response is a transient
 // metasrv failure worth retrying. With HA metasrv (meta.replicas > 1), every
 // admin handler first ensures the request is served by the leader and returns
-// 500 "not leader" otherwise, so a call to the meta ClusterIP service fails
-// until it lands on the leader. Business rejections (404 unsupported, 1006 migrate
-// already running) are not retried.
+// NotLeader (1012, HTTP 503) otherwise, so a call to the meta ClusterIP service
+// fails until it lands on the leader. Business rejections (404 unsupported, 1006
+// migrate already running) are not retried.
 func isRetryableMetasrvError(resp httpResponse) bool {
+	// The retry hint is the single retry-policy signal. Prefer it when the metasrv
+	// emits it; otherwise fall back to the status code for older versions.
+	if hint := resp.header.Get(greptimeDBErrRetryHintHeader); hint != "" {
+		return hint == retryHintRetryable || hint == retryHintRetryAfterRouteRefresh
+	}
+
+	// NotLeader (1012) is a transient rejection from an HA metasrv follower and
+	// is always worth retrying, regardless of the HTTP status.
+	if hasNotLeaderCode(resp) {
+		return true
+	}
+
 	if resp.statusCode < 500 || resp.statusCode > 599 {
 		return false
 	}
 
-	// metasrv returns IllegalState (1006) for both "not leader" (a transient
-	// rejection from an HA metasrv follower) and "migrate already running" (a
-	// business rejection). Only the latter should stop the in-place retry;
-	// "not leader" is safe to retry until a request lands on the leader.
-	if hasIllegalStateCode(resp) && !isNotLeaderError(resp.body) {
+	// IllegalState (1006) is "migrate already running", a business rejection.
+	if hasIllegalStateCode(resp) {
 		return false
 	}
 	return true
@@ -471,10 +525,10 @@ func metasrvErrorFromResponse(resp *httpResponse, action string) error {
 	hasBody := json.Unmarshal(resp.body, &body) == nil
 
 	// metasrv returns IllegalState (1006) when a migrate is already running. The
-	// code may arrive as a header or in the JSON body. It also returns 1006 for
-	// the transient "not leader" rejection from an HA metasrv follower, so only
-	// classify as "migrate already running" when the message is not "not leader".
-	if hasIllegalStateCode(*resp) && !isNotLeaderError(resp.body) {
+	// code may arrive as a header or in the JSON body. The transient "retry later"
+	// rejection also uses 1006 but carries a retryable hint, so only a
+	// non-retryable 1006 is classified as "migrate already running".
+	if hasIllegalStateCode(*resp) && !isRetryableHint(*resp) {
 		return fmt.Errorf("%w: %s", ErrDatanodeMigrateRunning, action)
 	}
 
