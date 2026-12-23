@@ -3791,11 +3791,6 @@ spec:
                     type: boolean
                   endpoint:
                     type: string
-                  exportProtocol:
-                    enum:
-                    - grpc
-                    - http
-                    type: string
                   headers:
                     additionalProperties:
                       type: string

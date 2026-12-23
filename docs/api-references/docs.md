@@ -1325,8 +1325,7 @@ _Appears in:_
 | `enabled` _boolean_ | Enabled indicates whether to enable OTLP tracing. |  |  |
 | `endpoint` _string_ | Endpoint it the OTLP tracing endpoint. |  |  |
 | `sampleRatio` _string_ | SampleRatio is the percentage of tracing will be sampled and exported.<br />Valid range `[0, 1]`, 1 means all traces are sampled, 0 means all traces are not sampled, the default value is 1. |  |  |
-| `headers` _object (keys:string, values:string)_ | Headers are additional HTTP headers to add to OTLP HTTP requests.<br />Only used when protocol is HTTP. |  |  |
-| `exportProtocol` _string_ | ExportProtocol is the OTLP tracing export protocol. Can be `grpc`/`http`. |  | Enum: [grpc http] <br /> |
+| `headers` _object (keys:string, values:string)_ | Headers are additional HTTP headers to add to OTLP HTTP requests. |  |  |
 
 
 #### VectorSpec

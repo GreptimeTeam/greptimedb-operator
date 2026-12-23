@@ -10533,11 +10533,6 @@ spec:
                         type: boolean
                       endpoint:
                         type: string
-                      exportProtocol:
-                        enum:
-                        - grpc
-                        - http
-                        type: string
                       headers:
                         additionalProperties:
                           type: string
@@ -17580,11 +17575,6 @@ spec:
                           type: boolean
                         endpoint:
                           type: string
-                        exportProtocol:
-                          enum:
-                          - grpc
-                          - http
-                          type: string
                         headers:
                           additionalProperties:
                             type: string
@@ -21112,11 +21102,6 @@ spec:
                       enabled:
                         type: boolean
                       endpoint:
-                        type: string
-                      exportProtocol:
-                        enum:
-                        - grpc
-                        - http
                         type: string
                       headers:
                         additionalProperties:
@@ -24749,11 +24734,6 @@ spec:
                       enabled:
                         type: boolean
                       endpoint:
-                        type: string
-                      exportProtocol:
-                        enum:
-                        - grpc
-                        - http
                         type: string
                       headers:
                         additionalProperties:
@@ -28388,11 +28368,6 @@ spec:
                           type: boolean
                         endpoint:
                           type: string
-                        exportProtocol:
-                          enum:
-                          - grpc
-                          - http
-                          type: string
                         headers:
                           additionalProperties:
                             type: string
@@ -32019,11 +31994,6 @@ spec:
                       enabled:
                         type: boolean
                       endpoint:
-                        type: string
-                      exportProtocol:
-                        enum:
-                        - grpc
-                        - http
                         type: string
                       headers:
                         additionalProperties:
@@ -35797,11 +35767,6 @@ spec:
                             type: boolean
                           endpoint:
                             type: string
-                          exportProtocol:
-                            enum:
-                            - grpc
-                            - http
-                            type: string
                           headers:
                             additionalProperties:
                               type: string
@@ -36071,11 +36036,6 @@ spec:
                   enabled:
                     type: boolean
                   endpoint:
-                    type: string
-                  exportProtocol:
-                    enum:
-                    - grpc
-                    - http
                     type: string
                   headers:
                     additionalProperties:
@@ -40081,11 +40041,6 @@ spec:
                   enabled:
                     type: boolean
                   endpoint:
-                    type: string
-                  exportProtocol:
-                    enum:
-                    - grpc
-                    - http
                     type: string
                   headers:
                     additionalProperties:
