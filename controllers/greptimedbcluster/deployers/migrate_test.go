@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -94,6 +95,7 @@ func TestApplyScaleUpReFetchesTypedStatefulSet(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -152,6 +154,7 @@ func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -788,6 +791,7 @@ func TestCleanUpPreservesExplicitTempDatanodeGroupPVC(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -835,6 +839,7 @@ func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -928,6 +933,7 @@ func TestCleanUpPreservesFormalTempDatanodePVC(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -978,6 +984,7 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -1059,6 +1066,7 @@ func TestRetryMigrate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	newCluster := func() *v1alpha1.GreptimeDBCluster {
 		return &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
@@ -1196,6 +1204,7 @@ func TestMigrateNodeFailedWrapsRetryError(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	fakeClient := fake.NewClientBuilder().
@@ -1232,6 +1241,7 @@ func TestMigrateNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	cluster.Status.Datanode.MigrateRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
@@ -1272,6 +1282,7 @@ func TestMigrateNodeSkipsAlreadyMigratedNode(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	fakeClient := fake.NewClientBuilder().
@@ -1344,6 +1355,7 @@ func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -1432,6 +1444,7 @@ func TestClearMigrateMarker(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
@@ -1455,6 +1468,7 @@ func TestEnsureDatanodeScaleSafetyClearsStaleMigrate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -1530,6 +1544,7 @@ func TestClearMigrateStateUsesPersistedStatus(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	newClient := func(stored *v1alpha1.GreptimeDBCluster) (client.Client, *DatanodeDeployer) {
 		fakeClient := fake.NewClientBuilder().
@@ -1603,6 +1618,7 @@ func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	fakeClient := fake.NewClientBuilder().
@@ -1640,5 +1656,72 @@ func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	}
 	if submitCalls != 1 {
 		t.Fatalf("submit calls = %d, want 1 (fresh resubmit)", submitCalls)
+	}
+}
+
+func TestReplicasChanged(t *testing.T) {
+	new := appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))}}
+	old := appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))}}
+	if replicasChanged(new, old) {
+		t.Fatal("replicasChanged(3,3) = true, want false")
+	}
+
+	old.Spec.Replicas = ptr.To(int32(2))
+	if !replicasChanged(new, old) {
+		t.Fatal("replicasChanged(3,2) = false, want true")
+	}
+
+	new.Spec.Replicas = nil
+	if replicasChanged(new, old) {
+		t.Fatal("replicasChanged(nil,2) = true, want false")
+	}
+}
+
+func TestAbortMigrateRegionResetsStatus(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec:                  v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{Enabled: true, Policy: v1alpha1.MigrateRegionPolicyRotate},
+			},
+		},
+	}
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{{NodeID: 2, ProcedureID: "p2", Status: common.ProcedureStateDone}}
+	cluster.Status.Datanode.MigrateFailures = 2
+	cluster.Status.Datanode.MigrateRetryAt = &metav1.Time{Time: time.Now().Add(time.Hour)}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	if err := d.abortMigrateRegion(context.Background(), cluster); !errors.Is(err, deployer.ErrMigrateInProgress) {
+		t.Fatalf("abortMigrateRegion() first call error = %v, want ErrMigrateInProgress", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion == nil || cluster.Status.Datanode.MigrateRegion.Phase != v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+		t.Fatalf("MigrateRegion = %#v, want Cleanup phase after first abort call", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	// Second call: the temp group is deleted and the status is cleared.
+	if err := d.abortMigrateRegion(context.Background(), cluster); err != nil {
+		t.Fatalf("abortMigrateRegion() second call error = %v", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil after abort", cluster.Status.Datanode.MigrateRegion)
+	}
+	if len(cluster.Status.Datanode.Migrating) != 0 {
+		t.Fatalf("Migrating = %#v, want empty after abort", cluster.Status.Datanode.Migrating)
+	}
+	if cluster.Status.Datanode.MigrateFailures != 0 || cluster.Status.Datanode.MigrateRetryAt != nil {
+		t.Fatal("migrate retry state was not reset after abort")
 	}
 }
