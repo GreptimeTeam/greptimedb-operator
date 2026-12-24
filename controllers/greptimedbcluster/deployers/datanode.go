@@ -208,6 +208,33 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 				if err := d.Get(ctx, client.ObjectKeyFromObject(newSts), oldSts); err != nil {
 					return err
 				}
+				// If the migrate feature was disabled on the formal datanode while a
+				// rolling upgrade was in progress, cancel the recorded rollout
+				// (preserving the temp group so any migrated regions are not lost) so
+				// a pending scale change is applied instead of being deferred forever.
+				if cluster.Status.Datanode.MigrateRegion != nil {
+					if spec, groupID, err := datanodeSpecForStatefulSet(cluster, newSts.Name); err != nil {
+						return err
+					} else if groupID == -1 && !spec.IsMigrateRegionEnabled() {
+						klog.Infof("Cancelling the in-progress rolling upgrade for cluster %s/%s because datanode migration was disabled", cluster.Namespace, cluster.Name)
+						// If the final temp drain already completed (Cleanup phase), the
+						// temp group is empty; finish the pending deletion before clearing
+						// the status so the temp resources are not orphaned. Otherwise
+						// preserve the temp group, which may hold migrated regions.
+						if cluster.Status.Datanode.MigrateRegion.Phase == v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+							if err := d.deleteTempGroup(ctx, cluster); err != nil {
+								return err
+							}
+						}
+						cluster.Status.Datanode.MigrateRegion = nil
+						cluster.Status.Datanode.Migrating = nil
+						cluster.Status.Datanode.MigrateFailures = 0
+						cluster.Status.Datanode.MigrateRetryAt = nil
+						if err := d.persistMigrateRegion(ctx, cluster, nil); err != nil {
+							return err
+						}
+					}
+				}
 				// When a rolling upgrade is in progress and the intended replica count
 				// changed, defer the scale change: keep the live replica count in the
 				// intended object so the rollout can advance its partition with a
@@ -263,14 +290,19 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 					if !templateChanged || scaleChanged {
 						newSts.Spec.Template = oldSts.Spec.Template
 						if scaleChanged && templateChanged {
-							// Keep the live last-applied spec too, otherwise the next
-							// reconcile would read the intended template from the
-							// annotation and miss the deferred template change.
-							if oldSpec := oldSts.Annotations[deployer.LastAppliedResourceSpec]; oldSpec != "" {
-								if newSts.Annotations == nil {
-									newSts.Annotations = map[string]string{}
+							// Record the newly-applied spec using the previous last-applied
+							// template (not the live template, which may include out-of-band
+							// drift), so the scale change is recorded without adopting the
+							// drift as operator intent.
+							if prevTemplate, ok := lastAppliedTemplate(*oldSts); ok {
+								spec := newSts.Spec.DeepCopy()
+								spec.Template = prevTemplate
+								if data, err := json.Marshal(spec); err == nil {
+									if newSts.Annotations == nil {
+										newSts.Annotations = map[string]string{}
+									}
+									newSts.Annotations[deployer.LastAppliedResourceSpec] = string(data)
 								}
-								newSts.Annotations[deployer.LastAppliedResourceSpec] = oldSpec
 							}
 						}
 					}
@@ -844,7 +876,13 @@ func (d *DatanodeDeployer) scatterMigrateFormalNode(ctx context.Context, cluster
 	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, nil)
 	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 		d.markMigrateUnsupported(cluster)
-		return nil
+		// Scatter has no temp group; clear the rollout status directly so it is
+		// not left stuck in the in-memory Migrate phase.
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
@@ -921,6 +959,14 @@ func (d *DatanodeDeployer) ensureRotateMigrateRegion(ctx context.Context, cluste
 		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
+	// Finish the Cleanup phase regardless of the ordinal: a normal completion
+	// reaches Cleanup via ordinal -1, while an aborted rollout transitions to
+	// Cleanup with its original ordinal. Handling it here also survives an
+	// operator restart that loses the in-memory unsupported-API cache.
+	if ru.Phase == v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+		return d.rotateTempGroupFinish(ctx, cluster, groupID, startNodeID)
+	}
+
 	if ru.Ordinal < 0 {
 		return d.rotateTempGroupFinish(ctx, cluster, groupID, startNodeID)
 	}
@@ -929,7 +975,7 @@ func (d *DatanodeDeployer) ensureRotateMigrateRegion(ctx context.Context, cluste
 	case v1alpha1.DatanodeMigrateRegionPhasePrepareTemp:
 		return d.prepareTempGroup(ctx, cluster, groupID, startNodeID, replicas)
 	case v1alpha1.DatanodeMigrateRegionPhaseMigrate:
-		return d.rotateMigrateFormalNode(ctx, cluster, groupID, startNodeID, replicas)
+		return d.rotateMigrateFormalNode(ctx, cluster, common.GetMetaHTTPServiceURL(cluster), groupID, startNodeID, replicas)
 	case v1alpha1.DatanodeMigrateRegionPhaseUpgrade:
 		return d.rotateUpgradeFormalNode(ctx, cluster, newSts, groupID, startNodeID, replicas)
 	}
@@ -963,14 +1009,23 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 		return err
 	}
 
+	// If marking the temp node schedulable revealed the migrate API is
+	// unsupported, route straight to Cleanup before the in-memory Migrate phase
+	// can be persisted by the controller's Running -> Updating transition, so the
+	// empty temp group is dropped instead of leaked.
+	if d.isMigrateUnsupported(cluster) {
+		ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseCleanup
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
+	}
+
 	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseMigrate
-	return d.rotateMigrateFormalNode(ctx, cluster, groupID, startNodeID, replicas)
+	return d.rotateMigrateFormalNode(ctx, cluster, common.GetMetaHTTPServiceURL(cluster), groupID, startNodeID, replicas)
 }
 
 // rotateMigrateFormalNode migrates the current formal datanode into its rotation
 // target, then lowers the StatefulSet partition so the pod restarts with the new
 // version.
-func (d *DatanodeDeployer) rotateMigrateFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, groupID, startNodeID, replicas int32) error {
+func (d *DatanodeDeployer) rotateMigrateFormalNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, groupID, startNodeID, replicas int32) error {
 	ru := cluster.Status.Datanode.MigrateRegion
 
 	target, err := d.rotateTargetNodeID(cluster, ru.Ordinal, replicas, groupID, startNodeID)
@@ -979,20 +1034,55 @@ func (d *DatanodeDeployer) rotateMigrateFormalNode(ctx context.Context, cluster 
 	}
 
 	nodeID := common.DatanodeNodeID(ru.Ordinal, groupID, startNodeID)
-	metaURL := common.GetMetaHTTPServiceURL(cluster)
 	tracker := d.getMigrateTracker(cluster)
 	tracker.reset(cluster.Status.Datanode.Migrating, []uint64{nodeID})
 
 	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, target)
+
+	// Once the highest ordinal's drain may have started, the temp group may hold
+	// leader regions. Persist that across retries so a later 404 does not trigger
+	// a destructive temp-group cleanup while the temp group may still have data.
+	// A procedure recorded by migrateNode counts as acceptance even when the
+	// subsequent status poll returns a bare 404 in the same call.
+	_, acceptedAfter := tracker.get(nodeID)
+	migrateAcceptedChanged := false
+	if ru.Ordinal == replicas-1 && !ru.MigrateAccepted {
+		if acceptedAfter || !stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+			ru.MigrateAccepted = true
+			migrateAcceptedChanged = true
+		}
+	}
+
 	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 		d.markMigrateUnsupported(cluster)
-		return nil
+		// Only a fresh rejection of the first submission proves the temp group is
+		// empty; if a drain may have started (MigrateAccepted) it must be preserved.
+		if ru.Ordinal == replicas-1 && !ru.MigrateAccepted {
+			ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseCleanup
+			return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
+		}
+		// A later drain 404'd, or acceptance is uncertain; an earlier/current
+		// migrate may have moved regions into the temp group. Preserve it and
+		// clear the rollout status.
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
 		// reconcile resubmits a fresh migrate instead of polling a dead procedure.
 		if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
 			klog.Errorf("Failed to update migrate status after migrate error: %s", perr)
+		}
+		// MigrateAccepted is part of the rolling-upgrade status and must survive
+		// the retry even when the tracker was already empty (e.g. a dropped
+		// procedure).
+		if migrateAcceptedChanged {
+			if perr := d.persistMigrateRegion(ctx, cluster, nil); perr != nil {
+				klog.Errorf("Failed to persist migrate acceptance: %s", perr)
+			}
 		}
 		return err
 	}
@@ -1055,7 +1145,13 @@ func (d *DatanodeDeployer) rotateMigrateTempGroup(ctx context.Context, cluster *
 	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, tempNodeID, &target)
 	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 		d.markMigrateUnsupported(cluster)
-		return nil
+		// The temp group holds migrated leader regions at this point; preserve it
+		// and clear the rollout status so the cluster does not stay stuck.
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next

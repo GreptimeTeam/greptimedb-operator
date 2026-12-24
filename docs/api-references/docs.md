@@ -187,6 +187,7 @@ _Appears in:_
 | `ordinal` _integer_ | Ordinal is the formal datanode ordinal being processed, counted from<br />replicas-1 down to 0. -1 means the temp group is being migrated to the last<br />formal node. |  |  |
 | `phase` _[DatanodeMigrateRegionPhase](#datanodemigrateregionphase)_ | Phase is the current phase of the region migration. |  |  |
 | `policy` _[MigrateRegionPolicy](#migrateregionpolicy)_ | Policy records the migrate-region policy that started this rollout, so an<br />in-flight rollout keeps its original strategy even if the default policy<br />changes across operator upgrades. It is empty for rollouts started before<br />this field existed; those used the previous Scatter default. |  |  |
+| `migrateAccepted` _boolean_ | MigrateAccepted records that the drain for the highest ordinal may have<br />started (its submission was accepted, or an already-running migration was<br />observed). It is persisted across retries so a later 404 does not trigger a<br />destructive temp-group cleanup while the temp group may hold leader regions. |  |  |
 
 
 #### DatanodeMigrateRegionPhase
