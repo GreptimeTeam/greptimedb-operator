@@ -26,9 +26,11 @@ import (
 	"time"
 
 	"dario.cat/mergo"
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	"k8s.io/apimachinery/pkg/api/resource"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/util/retry"
@@ -206,6 +208,51 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 				if err := d.Get(ctx, client.ObjectKeyFromObject(newSts), oldSts); err != nil {
 					return err
 				}
+				// If the migrate feature was disabled on the formal datanode while a
+				// rolling upgrade was in progress, cancel the recorded rollout
+				// (preserving the temp group so any migrated regions are not lost) so
+				// a pending scale change is applied instead of being deferred forever.
+				if cluster.Status.Datanode.MigrateRegion != nil {
+					if spec, groupID, err := datanodeSpecForStatefulSet(cluster, newSts.Name); err != nil {
+						return err
+					} else if groupID == -1 && !spec.IsMigrateRegionEnabled() {
+						klog.Infof("Cancelling the in-progress rolling upgrade for cluster %s/%s because datanode migration was disabled", cluster.Namespace, cluster.Name)
+						// If the final temp drain already completed (Cleanup phase), the
+						// temp group is empty; finish the pending deletion before clearing
+						// the status so the temp resources are not orphaned. Otherwise
+						// preserve the temp group, which may hold migrated regions.
+						if cluster.Status.Datanode.MigrateRegion.Phase == v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+							if err := d.deleteTempGroup(ctx, cluster); err != nil {
+								return err
+							}
+						}
+						cluster.Status.Datanode.MigrateRegion = nil
+						cluster.Status.Datanode.Migrating = nil
+						cluster.Status.Datanode.MigrateFailures = 0
+						cluster.Status.Datanode.MigrateRetryAt = nil
+						if err := d.persistMigrateRegion(ctx, cluster, nil); err != nil {
+							return err
+						}
+					}
+				}
+				// When a rolling upgrade is in progress and the intended replica count
+				// changed, defer the scale change: keep the live replica count in the
+				// intended object so the rollout can advance its partition with a
+				// stable ordinal bookkeeping. The scale change is applied on a later
+				// reconcile once the rollout finishes.
+				if cluster.Status.Datanode.MigrateRegion != nil && replicasChanged(*newSts, *oldSts) {
+					klog.Infof("Deferring datanode scale change for cluster %s/%s until the in-progress rolling upgrade completes", cluster.Namespace, cluster.Name)
+					newSts.Spec.Replicas = oldSts.Spec.Replicas
+					// Regenerate the last-applied annotation to match the preserved spec,
+					// otherwise IsObjectSpecEqual would see the intended replica count in
+					// the annotation and believe the scale change was already applied.
+					if data, err := json.Marshal(newSts.Spec); err == nil {
+						if newSts.Annotations == nil {
+							newSts.Annotations = map[string]string{}
+						}
+						newSts.Annotations[deployer.LastAppliedResourceSpec] = string(data)
+					}
+				}
 				if err := d.ensureDatanodeScaleSafety(ctx, cluster, newSts, oldSts); err != nil {
 					return err
 				}
@@ -234,9 +281,31 @@ func (d *DatanodeDeployer) Apply(ctx context.Context, crdObject client.Object, o
 				// If the operator's intended pod template is unchanged, preserve the
 				// live template so this patch (e.g. a metadata-only label update) does
 				// not revert out-of-band template drift and trigger a rollout without
-				// a migrate.
-				if newSts != nil && oldSts != nil && !templateIntentChanged(*newSts, *oldSts) {
-					newSts.Spec.Template = oldSts.Spec.Template
+				// a migrate. When the replica count also changed, defer the template
+				// change as well: apply the scale first, then let the next reconcile
+				// detect the template change and run the rolling-upgrade migrate.
+				if newSts != nil && oldSts != nil {
+					templateChanged := templateIntentChanged(*newSts, *oldSts)
+					scaleChanged := replicasChanged(*newSts, *oldSts)
+					if !templateChanged || scaleChanged {
+						newSts.Spec.Template = oldSts.Spec.Template
+						if scaleChanged && templateChanged {
+							// Record the newly-applied spec using the previous last-applied
+							// template (not the live template, which may include out-of-band
+							// drift), so the scale change is recorded without adopting the
+							// drift as operator intent.
+							if prevTemplate, ok := lastAppliedTemplate(*oldSts); ok {
+								spec := newSts.Spec.DeepCopy()
+								spec.Template = prevTemplate
+								if data, err := json.Marshal(spec); err == nil {
+									if newSts.Annotations == nil {
+										newSts.Annotations = map[string]string{}
+									}
+									newSts.Annotations[deployer.LastAppliedResourceSpec] = string(data)
+								}
+							}
+						}
+					}
 				}
 
 				if sts, ok := newObject.(*appsv1.StatefulSet); ok && d.shouldUseMaintenanceMode(cluster) {
@@ -697,6 +766,13 @@ func (d *DatanodeDeployer) ensureMigrateRegion(ctx context.Context, cluster *v1a
 		return nil
 	}
 	if d.isMigrateUnsupported(cluster) {
+		// The migrate API is unavailable. If a rolling upgrade is already in
+		// progress it cannot proceed: reset its state (and drop the temp group
+		// while it cannot yet hold migrated regions) so the pods can restart
+		// directly and the status does not stay stuck.
+		if cluster.Status.Datanode.MigrateRegion != nil {
+			return d.abortMigrateRegion(ctx, cluster)
+		}
 		return nil
 	}
 
@@ -730,7 +806,11 @@ func migrateRegionPolicy(spec *v1alpha1.DatanodeSpec, ru *v1alpha1.DatanodeMigra
 	case v1alpha1.MigrateRegionPolicyScatter:
 		return v1alpha1.MigrateRegionPolicyScatter
 	}
-	// Empty policy: the rollout predates DatanodeMigrateRegion.Policy.
+	// Empty policy: the rollout predates DatanodeMigrateRegion.Policy. Those
+	// rollouts defaulted to Scatter and could not reach the Rotate-only phases
+	// below, so the PrepareTemp/Cleanup branch is defensive and normally dead.
+	// It is kept so a malformed or hand-edited status still resolves to the
+	// policy those phases belong to.
 	if ru.Phase == v1alpha1.DatanodeMigrateRegionPhasePrepareTemp || ru.Phase == v1alpha1.DatanodeMigrateRegionPhaseCleanup {
 		return v1alpha1.MigrateRegionPolicyRotate
 	}
@@ -796,7 +876,13 @@ func (d *DatanodeDeployer) scatterMigrateFormalNode(ctx context.Context, cluster
 	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, nil)
 	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 		d.markMigrateUnsupported(cluster)
-		return nil
+		// Scatter has no temp group; clear the rollout status directly so it is
+		// not left stuck in the in-memory Migrate phase.
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
@@ -873,6 +959,14 @@ func (d *DatanodeDeployer) ensureRotateMigrateRegion(ctx context.Context, cluste
 		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
 	}
 
+	// Finish the Cleanup phase regardless of the ordinal: a normal completion
+	// reaches Cleanup via ordinal -1, while an aborted rollout transitions to
+	// Cleanup with its original ordinal. Handling it here also survives an
+	// operator restart that loses the in-memory unsupported-API cache.
+	if ru.Phase == v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+		return d.rotateTempGroupFinish(ctx, cluster, groupID, startNodeID)
+	}
+
 	if ru.Ordinal < 0 {
 		return d.rotateTempGroupFinish(ctx, cluster, groupID, startNodeID)
 	}
@@ -915,6 +1009,15 @@ func (d *DatanodeDeployer) prepareTempGroup(ctx context.Context, cluster *v1alph
 		return err
 	}
 
+	// If marking the temp node schedulable revealed the migrate API is
+	// unsupported, route straight to Cleanup before the in-memory Migrate phase
+	// can be persisted by the controller's Running -> Updating transition, so the
+	// empty temp group is dropped instead of leaked.
+	if d.isMigrateUnsupported(cluster) {
+		ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseCleanup
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
+	}
+
 	ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseMigrate
 	return d.rotateMigrateFormalNode(ctx, cluster, groupID, startNodeID, replicas)
 }
@@ -938,7 +1041,20 @@ func (d *DatanodeDeployer) rotateMigrateFormalNode(ctx context.Context, cluster 
 	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, target)
 	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 		d.markMigrateUnsupported(cluster)
-		return nil
+		if ru.Ordinal == replicas-1 {
+			// The first drain was rejected before any migrate was accepted, so the
+			// temp group is still empty. Route to Cleanup so it is dropped instead
+			// of leaked.
+			ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseCleanup
+			return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
+		}
+		// A later drain 404'd after an earlier migrate may already have moved
+		// regions into the temp group. Preserve it and clear the rollout status.
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
@@ -1007,7 +1123,13 @@ func (d *DatanodeDeployer) rotateMigrateTempGroup(ctx context.Context, cluster *
 	migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, tempNodeID, &target)
 	if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 		d.markMigrateUnsupported(cluster)
-		return nil
+		// The temp group holds migrated leader regions at this point; preserve it
+		// and clear the rollout status so the cluster does not stay stuck.
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
 	}
 	if err != nil {
 		// Persist the tracker (with any failed procedure removed) so the next
@@ -1066,8 +1188,9 @@ func (d *DatanodeDeployer) deleteTempGroup(ctx context.Context, cluster *v1alpha
 		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: cluster.Namespace}},
 		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: cluster.Namespace}},
 		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: cluster.Namespace}},
+		&monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: cluster.Namespace}},
 	} {
-		if err := d.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) {
+		if err := d.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) && !meta.IsNoMatchError(err) {
 			return err
 		}
 	}
@@ -1214,6 +1337,48 @@ func (d *DatanodeDeployer) clearMigrateState(ctx context.Context, cluster *v1alp
 		return err
 	}
 	return nil
+}
+
+// abortMigrateRegion cancels an in-progress rolling upgrade whose migrate API is
+// no longer available. It preserves the temp group when the rollout is past the
+// PrepareTemp phase, since it may already hold migrated leader regions; otherwise
+// it deletes the temp group in two steps so the deletion cannot be undone by a
+// later temp object in the same Apply loop.
+func (d *DatanodeDeployer) abortMigrateRegion(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster) error {
+	ru := cluster.Status.Datanode.MigrateRegion
+	if ru == nil {
+		return nil
+	}
+
+	// The migrate API is unavailable, so no migrate could have succeeded. The
+	// temp group can therefore only hold regions if the API became unavailable
+	// mid-rollout (e.g. a downgrade); in that rare case preserve the temp group
+	// and only clear the rollout status.
+	if ru.Phase != v1alpha1.DatanodeMigrateRegionPhasePrepareTemp && ru.Phase != v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+		cluster.Status.Datanode.MigrateRegion = nil
+		cluster.Status.Datanode.Migrating = nil
+		cluster.Status.Datanode.MigrateFailures = 0
+		cluster.Status.Datanode.MigrateRetryAt = nil
+		return d.persistMigrateRegion(ctx, cluster, nil)
+	}
+
+	// Two-step cleanup for PrepareTemp: first move to Cleanup so the next
+	// Generate stops emitting the temp resources, then delete them on the
+	// following reconcile (otherwise the remaining temp objects in this Apply
+	// loop would recreate them).
+	if ru.Phase == v1alpha1.DatanodeMigrateRegionPhasePrepareTemp {
+		ru.Phase = v1alpha1.DatanodeMigrateRegionPhaseCleanup
+		return d.persistMigrateRegion(ctx, cluster, deployer.ErrMigrateInProgress)
+	}
+
+	if err := d.deleteTempGroup(ctx, cluster); err != nil {
+		return err
+	}
+	cluster.Status.Datanode.MigrateRegion = nil
+	cluster.Status.Datanode.Migrating = nil
+	cluster.Status.Datanode.MigrateFailures = 0
+	cluster.Status.Datanode.MigrateRetryAt = nil
+	return d.persistMigrateRegion(ctx, cluster, nil)
 }
 
 // datanodeNodeIDParams resolves the group ID and start node ID used to compute
@@ -1518,6 +1683,15 @@ func templateIntentChanged(new, old appsv1.StatefulSet) bool {
 	return false
 }
 
+// replicasChanged reports whether the StatefulSet replica count changed between
+// the old and new objects.
+func replicasChanged(new, old appsv1.StatefulSet) bool {
+	if new.Spec.Replicas == nil || old.Spec.Replicas == nil {
+		return false
+	}
+	return *new.Spec.Replicas != *old.Spec.Replicas
+}
+
 // isOldPodRestartSelective is the fallback for objects created before the
 // last-applied spec annotation existed. It compares only the fields the builder
 // sets explicitly so API-server defaults do not trigger a spurious restart, at
@@ -1532,7 +1706,8 @@ func isOldPodRestartSelective(new, old appsv1.StatefulSet) bool {
 		return true
 	}
 
-	if newPodTemplate.Spec.InitContainers[0].Image != oldPodTemplate.Spec.InitContainers[0].Image {
+	if len(newPodTemplate.Spec.InitContainers) > 0 && len(oldPodTemplate.Spec.InitContainers) > 0 &&
+		newPodTemplate.Spec.InitContainers[0].Image != oldPodTemplate.Spec.InitContainers[0].Image {
 		return true
 	}
 
@@ -1543,7 +1718,12 @@ func isOldPodRestartSelective(new, old appsv1.StatefulSet) bool {
 		return true
 	}
 
-	// Compare the main container settings.
+	// Compare the main container settings. Guard against a malformed template
+	// without a main container so the fallback never panics on an out-of-range
+	// index.
+	if len(newPodTemplate.Spec.Containers) <= constant.MainContainerIndex || len(oldPodTemplate.Spec.Containers) <= constant.MainContainerIndex {
+		return false
+	}
 	newMainContainer := newPodTemplate.Spec.Containers[constant.MainContainerIndex]
 	oldMainContainer := oldPodTemplate.Spec.Containers[constant.MainContainerIndex]
 	if newMainContainer.Image != oldMainContainer.Image {
