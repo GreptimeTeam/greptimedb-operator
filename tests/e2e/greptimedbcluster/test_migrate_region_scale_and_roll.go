@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -104,13 +105,21 @@ func TestMigrateRegionScaleAndRoll(ctx context.Context, h *helper.Helper) {
 	err = h.Update(ctx, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster")
 
-	By("Wait for the scale-down to complete")
+	By("Wait for the StatefulSet scale-down to be applied with the old template")
+	stsName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind)
 	Eventually(func() error {
-		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+		sts := new(appsv1.StatefulSet)
+		if err := h.Get(ctx, client.ObjectKey{Name: stsName, Namespace: testCluster.Namespace}, sts); err != nil {
 			return err
 		}
-		if testCluster.Status.Datanode.Replicas != 2 || testCluster.Status.Datanode.ReadyReplicas != 2 {
-			return fmt.Errorf("datanode is not scaled down yet: replicas=%d ready=%d", testCluster.Status.Datanode.Replicas, testCluster.Status.Datanode.ReadyReplicas)
+		if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 2 {
+			return fmt.Errorf("datanode statefulset replicas = %v, want 2", sts.Spec.Replicas)
+		}
+		// The operator must apply the scale first and defer the template change, so
+		// the StatefulSet's intended template must still be v1 when the replica
+		// count drops to 2.
+		if ann := sts.Spec.Template.Annotations["e2e.greptime.io/rolling"]; ann != "v1" {
+			return fmt.Errorf("datanode statefulset template rolling annotation = %q, want v1 (template change must be deferred)", ann)
 		}
 		return nil
 	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())

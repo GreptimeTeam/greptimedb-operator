@@ -20,6 +20,9 @@ spec:
         storeKeyPrefix: "e2e-cluster-migrate-scale-and-roll"
   datanode:
     replicas: 3
+    template:
+      annotations:
+        e2e.greptime.io/rolling: "v1"
     migrateRegionBeforeTermination:
       enabled: true
       policy: rotate

@@ -60,6 +60,11 @@ const (
 type Helper struct {
 	client.Client
 
+	// runID is a per-run suffix applied to the etcd storeKeyPrefix and object
+	// storage root so repeated runs against a reused kind cluster do not pick up
+	// stale metadata.
+	runID string
+
 	// portForwardCmds tracks the port-forward processes started by this helper so
 	// they can be torn down without affecting parallel test nodes.
 	portForwardCmds []*exec.Cmd
@@ -67,8 +72,13 @@ type Helper struct {
 
 // New creates a new Helper instance.
 func New(client client.Client) *Helper {
+	runID := os.Getenv("E2E_RUN_ID")
+	if runID == "" {
+		runID = fmt.Sprintf("e2e-%d", time.Now().UnixNano())
+	}
 	return &Helper{
 		Client: client,
+		runID:  runID,
 	}
 }
 
@@ -168,13 +178,13 @@ func (h *Helper) GetPVCs(ctx context.Context, namespace, resourceName string, fs
 	return common.GetPVCs(ctx, h.Client, namespace, resourceName, fsType)
 }
 
-// CleanEtcdData cleans up all data in etcd by executing the etcdctl command in
-// the given pod. It is run once after the whole suite completes so repeated runs
-// against a reused kind cluster do not pick up stale metadata.
+// CleanEtcdData cleans up this run's data in etcd by executing the etcdctl
+// command in the given pod. It only deletes keys under this run's prefix so other
+// runs or unrelated data on a reused kind cluster are left untouched.
 func (h *Helper) CleanEtcdData(ctx context.Context) error {
 	var (
 		cli  = "kubectl"
-		args = []string{"exec", "-n", DefaultEtcdNamespace, DefaultEtcdPodName, "--", "etcdctl", "del", "--prefix", ""}
+		args = []string{"exec", "-n", DefaultEtcdNamespace, DefaultEtcdPodName, "--", "etcdctl", "del", "--prefix", h.runID + "-"}
 	)
 
 	cmd := exec.CommandContext(ctx, cli, args...)
@@ -320,7 +330,8 @@ func FilterSSTKeys(before, after []string) []string {
 	return newKeys
 }
 
-// LoadCR loads the CR from the input yaml file and unmarshals it into the given object.
+// LoadCR loads the CR from the input yaml file, scopes its etcd storeKeyPrefix
+// and object storage root to this run, and unmarshals it into the given object.
 func (h *Helper) LoadCR(inputFile string, dstObject client.Object) error {
 	data, err := os.ReadFile(inputFile)
 	if err != nil {
@@ -331,7 +342,33 @@ func (h *Helper) LoadCR(inputFile string, dstObject client.Object) error {
 		return err
 	}
 
+	h.applyRunPrefix(dstObject)
 	return nil
+}
+
+// applyRunPrefix scopes the etcd storeKeyPrefix and object storage root to this
+// run so a reused kind cluster does not collide with a previous run's metadata.
+func (h *Helper) applyRunPrefix(obj client.Object) {
+	scope := func(s string) string {
+		if s == "" {
+			return h.runID
+		}
+		return fmt.Sprintf("%s-%s", h.runID, s)
+	}
+
+	switch v := obj.(type) {
+	case *greptimev1alpha1.GreptimeDBCluster:
+		if etcd := v.GetMeta().GetBackendStorage().GetEtcdStorage(); etcd != nil {
+			etcd.StoreKeyPrefix = scope(etcd.StoreKeyPrefix)
+		}
+		if s3 := v.GetObjectStorageProvider().GetS3Storage(); s3 != nil {
+			s3.Root = scope(s3.Root)
+		}
+	case *greptimev1alpha1.GreptimeDBStandalone:
+		if s3 := v.GetObjectStorageProvider().GetS3Storage(); s3 != nil {
+			s3.Root = scope(s3.Root)
+		}
+	}
 }
 
 // PortForward uses kubectl to port forward the service to a local random available port.

@@ -39,6 +39,7 @@ E2E_KUBERNETES_VERSION ?= 1.35.8
 E2E_CLUSTER_NAME ?= greptimedb-operator-e2e
 E2E_TIMEOUT ?= 20m
 E2E_PROCS ?= 4
+E2E_RUN_ID ?= e2e-$(shell date +%s%N)
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -110,7 +111,7 @@ create-e2e-cluster: ## Create a kind cluster for e2e tests.
 
 .PHONY: e2e
 e2e: create-e2e-cluster ## Run e2e tests.
-	go run github.com/onsi/ginkgo/v2/ginkgo run --procs ${E2E_PROCS} --vv --timeout ${E2E_TIMEOUT} ./tests/e2e/... || (./tests/e2e/setup/diagnostic-cluster.sh ; exit 1)
+	E2E_RUN_ID=$(E2E_RUN_ID) go run github.com/onsi/ginkgo/v2/ginkgo run --procs ${E2E_PROCS} --vv --timeout ${E2E_TIMEOUT} ./tests/e2e/... || (./tests/e2e/setup/diagnostic-cluster.sh ; exit 1)
 
 .PHONY: lint
 lint: golangci-lint ## Run lint.
