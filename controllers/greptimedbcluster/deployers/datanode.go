@@ -603,12 +603,14 @@ func (d *DatanodeDeployer) ensureDatanodeScaleSafety(ctx context.Context, cluste
 // migrateScaleDownPods migrates the datanodes whose StatefulSet ordinals fall in
 // [newReplicas, oldReplicas). It returns true only when every node is fully migrated.
 func (d *DatanodeDeployer) migrateScaleDownPods(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, newReplicas, oldReplicas int32) (bool, error) {
+	return d.migrateScaleDownPodsWithMetaURL(ctx, cluster, sts, newReplicas, oldReplicas, common.GetMetaHTTPServiceURL(cluster))
+}
+
+func (d *DatanodeDeployer) migrateScaleDownPodsWithMetaURL(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, newReplicas, oldReplicas int32, metaURL string) (bool, error) {
 	groupID, startNodeID, err := d.datanodeNodeIDParams(cluster, sts.Name)
 	if err != nil {
 		return false, err
 	}
-
-	metaURL := common.GetMetaHTTPServiceURL(cluster)
 
 	if d.isMigrateUnsupported(cluster) {
 		// Older metasrv without the migrate API: fall back to the previous
@@ -625,14 +627,14 @@ func (d *DatanodeDeployer) migrateScaleDownPods(ctx context.Context, cluster *v1
 	tracker.reset(cluster.Status.Datanode.Migrating, nodeIDs)
 
 	allMigrated := true
-	for ordinal := newReplicas; ordinal < oldReplicas; ordinal++ {
-		nodeID := common.DatanodeNodeID(ordinal, groupID, startNodeID)
-		// Pin the destination to a surviving node. Letting metasrv pick the
-		// target lets concurrent scale-down drains migrate regions onto another
-		// node that is also being removed, losing those regions when the
-		// StatefulSet is scaled down.
-		targetNodeID := scaleDownTargetNodeID(ordinal, newReplicas, groupID, startNodeID)
-		migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, targetNodeID)
+	for _, nodeID := range nodeIDs {
+		// Keep metasrv's per-region placement selection (e.g. to avoid placing a
+		// region on a node that already hosts its follower), but serialize the
+		// drains. A drain fences its node as unschedulable before migrating, so
+		// after the first node completes, later drains will not migrate regions
+		// onto it. Starting all drains concurrently let a later node's migration
+		// pick an already-drained (but still present) departing node as target.
+		migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, nil)
 		if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
 			klog.Warningf("metasrv %q does not support datanode migrate; skipping migrate and falling back to direct scale-down", metaURL)
 			d.markMigrateUnsupported(cluster)
@@ -648,6 +650,9 @@ func (d *DatanodeDeployer) migrateScaleDownPods(ctx context.Context, cluster *v1
 		}
 		if !migrated {
 			allMigrated = false
+			// Wait for this node to finish draining before submitting the next
+			// one, so its fence is visible to metasrv's target selection.
+			break
 		}
 	}
 
@@ -655,19 +660,6 @@ func (d *DatanodeDeployer) migrateScaleDownPods(ctx context.Context, cluster *v1
 		return false, err
 	}
 	return allMigrated, nil
-}
-
-// scaleDownTargetNodeID picks a surviving datanode as the destination for a
-// scale-down drain. Healthy survivors are ordinals [0, newReplicas), and the
-// draining ordinals are distributed round-robin across them. Scaling to zero has
-// no surviving target, so metasrv picks the destination itself.
-func scaleDownTargetNodeID(ordinal, newReplicas, groupID, startNodeID int32) *uint64 {
-	if newReplicas <= 0 {
-		return nil
-	}
-	targetOrdinal := (ordinal - newReplicas) % newReplicas
-	target := common.DatanodeNodeID(targetOrdinal, groupID, startNodeID)
-	return &target
 }
 
 // migrateNode ensures the given datanode has no leader regions left. It returns:

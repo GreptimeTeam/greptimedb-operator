@@ -18,9 +18,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"sync"
 	"testing"
 	"time"
 
@@ -69,42 +71,218 @@ func TestMigrateTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
 	}
 }
 
-func TestScaleDownTargetNodeID(t *testing.T) {
-	check := func(t *testing.T, got *uint64, want *uint64) {
-		t.Helper()
-		if want == nil {
-			if got != nil {
-				t.Fatalf("target = %d, want nil", *got)
-			}
-			return
-		}
-		if got == nil || *got != *want {
-			t.Fatalf("target = %v, want %d", got, *want)
-		}
+func newScaleDownTestDeployer(t *testing.T, replicas int32) (*DatanodeDeployer, *v1alpha1.GreptimeDBCluster) {
+	t.Helper()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(replicas)},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
+					Enabled: true,
+					Policy:  v1alpha1.MigrateRegionPolicyScatter,
+				},
+			},
+		},
 	}
 
-	t.Run("3 to 1 pins both draining nodes to the survivor", func(t *testing.T) {
-		zero := common.DatanodeNodeID(0, -1, 0)
-		for _, ordinal := range []int32{1, 2} {
-			check(t, scaleDownTargetNodeID(ordinal, 1, -1, 0), &zero)
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		Build()
+	// The fake client's structured-merge-diff validation does not support the
+	// uint64 node IDs in DatanodeMigrateStatus, so status updates are no-ops.
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+	return d, cluster
+}
+
+// On a 3 -> 2 scale-down there is only one departing node, so metasrv's
+// per-region placement must be kept: pinning node 2 to node 0 would stall
+// forever if node 0 already hosts a follower of one of node 2's regions, even
+// though node 1 is eligible.
+func TestScaleDownPodsKeepsMetasrvPlacementForSingleDepartingNode(t *testing.T) {
+	var (
+		mu       sync.Mutex
+		requests []struct {
+			NodeID       uint64  `json:"node_id"`
+			TargetNodeID *uint64 `json:"target_node_id"`
 		}
-	})
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			var req struct {
+				NodeID       uint64  `json:"node_id"`
+				TargetNodeID *uint64 `json:"target_node_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			requests = append(requests, req)
+			mu.Unlock()
 
-	t.Run("4 to 2 distributes draining nodes across survivors", func(t *testing.T) {
-		want0 := common.DatanodeNodeID(0, -1, 0)
-		want1 := common.DatanodeNodeID(1, -1, 0)
-		check(t, scaleDownTargetNodeID(2, 2, -1, 0), &want0)
-		check(t, scaleDownTargetNodeID(3, 2, -1, 0), &want1)
-	})
+			if req.NodeID != 2 {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.TargetNodeID != nil && *req.TargetNodeID == 0 {
+				// Node 0 already hosts a follower of a region led by node 2, so
+				// metasrv rejects the pinned target. Node 1 is eligible, but a
+				// pinned drain never tries it and keeps failing.
+				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p-conflict"})
+				return
+			}
+			// Unpinned drain: metasrv selects node 1 for the conflicted region.
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p-ok"})
+		case testStatusEndpoint:
+			switch r.URL.Query().Get("procedure_id") {
+			case "p-ok":
+				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p-ok", "status": common.ProcedureStateDone})
+			case "p-conflict":
+				_ = json.NewEncoder(w).Encode(map[string]string{
+					"procedure_id": "p-conflict",
+					"status":       common.ProcedureStateFailed,
+					"error":        "no migration target: target node already hosts a follower",
+				})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
 
-	t.Run("datanode group preserves group and start node id", func(t *testing.T) {
-		want := common.DatanodeNodeID(0, 2, 7)
-		check(t, scaleDownTargetNodeID(2, 1, 2, 7), &want)
-	})
+	d, cluster := newScaleDownTestDeployer(t, 2)
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+		Namespace: cluster.Namespace,
+	}}
 
-	t.Run("scale to zero has no pinned target", func(t *testing.T) {
-		check(t, scaleDownTargetNodeID(0, 0, -1, 0), nil)
-	})
+	migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("migrateScaleDownPodsWithMetaURL() error = %v, want nil", err)
+	}
+	if !migrated {
+		t.Fatal("migrateScaleDownPodsWithMetaURL() migrated = false, want true")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(requests) != 1 {
+		t.Fatalf("drain requests = %+v, want exactly 1", requests)
+	}
+	if requests[0].NodeID != 2 || requests[0].TargetNodeID != nil {
+		t.Fatalf("drain request = %+v, want node 2 with no pinned target", requests[0])
+	}
+}
+
+// Multi-node scale-down must serialize drains: the first drain fences its node
+// as unschedulable, and only after it finishes is the next departing node
+// drained. Starting both drains together lets the next migration pick the
+// already-drained departing node as its destination.
+func TestScaleDownPodsSerializesMultiNodeDrains(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		submitted  []uint64
+		procStatus = map[string]string{}
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			var req struct {
+				NodeID       uint64  `json:"node_id"`
+				TargetNodeID *uint64 `json:"target_node_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			if req.TargetNodeID != nil {
+				t.Errorf("drain for node %d pinned target %d, want unpinned", req.NodeID, *req.TargetNodeID)
+			}
+			procID := fmt.Sprintf("p-%d", req.NodeID)
+			mu.Lock()
+			submitted = append(submitted, req.NodeID)
+			procStatus[procID] = common.ProcedureStateRunning
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID})
+		case testStatusEndpoint:
+			procID := r.URL.Query().Get("procedure_id")
+			mu.Lock()
+			status := procStatus[procID]
+			mu.Unlock()
+			if status == "" {
+				w.WriteHeader(http.StatusNotFound)
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": status})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	d, cluster := newScaleDownTestDeployer(t, 1)
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+		Namespace: cluster.Namespace,
+	}}
+
+	// First reconcile submits only node 1.
+	migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("first call error = %v, want nil", err)
+	}
+	if migrated {
+		t.Fatal("first call migrated = true, want false while node 1 is running")
+	}
+	mu.Lock()
+	if !reflect.DeepEqual(submitted, []uint64{1}) {
+		t.Fatalf("submitted = %v, want [1]", submitted)
+	}
+	procStatus["p-1"] = common.ProcedureStateRunning
+	mu.Unlock()
+
+	// Node 1 still running: node 2 must not be submitted yet.
+	_, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("second call error = %v, want nil", err)
+	}
+	mu.Lock()
+	if !reflect.DeepEqual(submitted, []uint64{1}) {
+		t.Fatalf("submitted while node 1 running = %v, want [1]", submitted)
+	}
+	procStatus["p-1"] = common.ProcedureStateDone
+	mu.Unlock()
+
+	// Node 1 done: now node 2 is submitted.
+	_, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("third call error = %v, want nil", err)
+	}
+	mu.Lock()
+	if !reflect.DeepEqual(submitted, []uint64{1, 2}) {
+		t.Fatalf("submitted after node 1 done = %v, want [1 2]", submitted)
+	}
+	procStatus["p-2"] = common.ProcedureStateDone
+	mu.Unlock()
+
+	// Node 2 done: scale-down migration completes.
+	migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("fourth call error = %v, want nil", err)
+	}
+	if !migrated {
+		t.Fatal("fourth call migrated = false, want true")
+	}
 }
 
 func TestMigrateTrackerSnapshotSortedAndEmptyAfterReset(t *testing.T) {
