@@ -117,9 +117,18 @@ func TestMigrateRegionScaleDown(ctx context.Context, h *helper.Helper) {
 	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
 
 	By("Verify the data is still readable after the scale-down")
-	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM migrate_table")
-	Expect(err).NotTo(HaveOccurred(), "failed to query migrate_table count")
-	Expect(count).To(Equal(8), "migrate_table should still have the 8 seeded rows after scale-down")
+	// The frontend refreshes its table route cache asynchronously after the
+	// migration updates the route, so retry briefly while it converges.
+	Eventually(func() error {
+		count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM migrate_table")
+		if err != nil {
+			return err
+		}
+		if count != 8 {
+			return fmt.Errorf("migrate_table count = %d, want 8", count)
+		}
+		return nil
+	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred(), "migrate_table should still have the 8 seeded rows after scale-down")
 
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()

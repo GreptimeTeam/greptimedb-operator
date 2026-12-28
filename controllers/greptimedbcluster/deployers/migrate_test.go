@@ -69,6 +69,44 @@ func TestMigrateTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
 	}
 }
 
+func TestScaleDownTargetNodeID(t *testing.T) {
+	check := func(t *testing.T, got *uint64, want *uint64) {
+		t.Helper()
+		if want == nil {
+			if got != nil {
+				t.Fatalf("target = %d, want nil", *got)
+			}
+			return
+		}
+		if got == nil || *got != *want {
+			t.Fatalf("target = %v, want %d", got, *want)
+		}
+	}
+
+	t.Run("3 to 1 pins both draining nodes to the survivor", func(t *testing.T) {
+		zero := common.DatanodeNodeID(0, -1, 0)
+		for _, ordinal := range []int32{1, 2} {
+			check(t, scaleDownTargetNodeID(ordinal, 1, -1, 0), &zero)
+		}
+	})
+
+	t.Run("4 to 2 distributes draining nodes across survivors", func(t *testing.T) {
+		want0 := common.DatanodeNodeID(0, -1, 0)
+		want1 := common.DatanodeNodeID(1, -1, 0)
+		check(t, scaleDownTargetNodeID(2, 2, -1, 0), &want0)
+		check(t, scaleDownTargetNodeID(3, 2, -1, 0), &want1)
+	})
+
+	t.Run("datanode group preserves group and start node id", func(t *testing.T) {
+		want := common.DatanodeNodeID(0, 2, 7)
+		check(t, scaleDownTargetNodeID(2, 1, 2, 7), &want)
+	})
+
+	t.Run("scale to zero has no pinned target", func(t *testing.T) {
+		check(t, scaleDownTargetNodeID(0, 0, -1, 0), nil)
+	})
+}
+
 func TestMigrateTrackerSnapshotSortedAndEmptyAfterReset(t *testing.T) {
 	tracker := &migrateTracker{proc: map[uint64]migrateProc{}}
 	tracker.reset([]v1alpha1.DatanodeMigrateStatus{

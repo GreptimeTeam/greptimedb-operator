@@ -16,6 +16,7 @@ package greptimedbcluster
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"io"
 	"net"
@@ -59,12 +60,47 @@ const (
 
 	// maxSQLRequestAttempts bounds retries of a single SQL request. A sustained
 	// outage exhausts the attempts and is still reported as a workload failure.
-	maxSQLRequestAttempts = 6
+	maxSQLRequestAttempts = 8
 )
 
 func isRetryableRetryHint(hint string) bool {
 	// See common_error::ext::RetryHint in GreptimeDB.
 	return hint == "retryable" || hint == "retry_after_route_refresh"
+}
+
+// isTransientRegionMigrationError recognizes the region routing errors that
+// GreptimeDB can return while a region is being migrated between datanodes.
+// Some GreptimeDB builds emit non_retryable for these errors even though a
+// retry after the route cache refreshes succeeds, so identify them by status
+// code as well as the server's retry hint.
+func isTransientRegionMigrationError(statusCode int, retryHint string, body []byte) bool {
+	if isRetryableRetryHint(retryHint) {
+		return true
+	}
+
+	var errResp struct {
+		Code  uint32 `json:"code"`
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(body, &errResp); err != nil {
+		return false
+	}
+
+	if statusCode != http.StatusServiceUnavailable && statusCode != http.StatusBadRequest && statusCode != http.StatusInternalServerError {
+		return false
+	}
+	// RegionNotFound=4005, RegionNotReady=4008, RequestOutdated=5001 in
+	// common_error::status_code::StatusCode.
+	switch errResp.Code {
+	case 4005, 4008, 5001:
+		return true
+	case 1002:
+		// Older builds wrap a stale-region plan decode failure as Unexpected.
+		return strings.Contains(errResp.Error, "Failed to decode DataFusion plan") &&
+			strings.Contains(errResp.Error, "not found")
+	default:
+		return false
+	}
 }
 
 func (c *httpSQLClient) exec(ctx context.Context, sql string) error {
@@ -79,10 +115,14 @@ func (c *httpSQLClient) exec(ctx context.Context, sql string) error {
 			return err
 		}
 
-		// During online region migration the server can report a retryable error
-		// while the frontend refreshes its table route cache. Honor the server's
-		// retry hint with a short backoff; only a successful response counts.
-		timer := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
+		// During online region migration the server can report a transient
+		// region routing error while the frontend refreshes its table route cache.
+		// Retry with a short bounded backoff; only a successful response counts.
+		delay := time.Duration(attempt) * 100 * time.Millisecond
+		if delay > 500*time.Millisecond {
+			delay = 500 * time.Millisecond
+		}
+		timer := time.NewTimer(delay)
 		select {
 		case <-ctx.Done():
 			timer.Stop()
@@ -113,7 +153,7 @@ func (c *httpSQLClient) execOnce(ctx context.Context, sql string) (bool, error) 
 		return false, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return isRetryableRetryHint(resp.Header.Get(greptimeRetryHintHeader)),
+		return isTransientRegionMigrationError(resp.StatusCode, resp.Header.Get(greptimeRetryHintHeader), body),
 			fmt.Errorf("status %d (retry hint %q): %s", resp.StatusCode, resp.Header.Get(greptimeRetryHintHeader), truncateString(string(body), 200))
 	}
 	return false, nil
