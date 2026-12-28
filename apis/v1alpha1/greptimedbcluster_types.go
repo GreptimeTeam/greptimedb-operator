@@ -1179,6 +1179,13 @@ type DatanodeMigrateRegion struct {
 	// this field existed; those used the previous Scatter default.
 	// +optional
 	Policy MigrateRegionPolicy `json:"policy,omitempty"`
+
+	// MigrateAccepted records that the drain for the highest ordinal may have
+	// started (its submission was accepted, or an already-running migration was
+	// observed). It is persisted across retries so a later 404 does not trigger a
+	// destructive temp-group cleanup while the temp group may hold leader regions.
+	// +optional
+	MigrateAccepted bool `json:"migrateAccepted,omitempty"`
 }
 
 // DatanodeStatus is the status of datanode node.

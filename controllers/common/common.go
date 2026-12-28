@@ -16,6 +16,7 @@ package common
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"os"
@@ -357,7 +358,15 @@ func SetMaintenanceMode(metaHTTPServiceURL string, enabled bool) error {
 	}
 
 	if resp.statusCode != http.StatusOK {
-		err := fmt.Errorf("failed to set maintenance mode '%v' at '%s': status %d: %s", enabled, requestURL, resp.statusCode, strings.TrimSpace(string(resp.body)))
+		msg := strings.TrimSpace(string(resp.body))
+		var body metasrvErrorBody
+		if json.Unmarshal(resp.body, &body) == nil && body.Error != "" {
+			msg = body.Error
+		}
+		if msg == "" {
+			msg = http.StatusText(resp.statusCode)
+		}
+		err := fmt.Errorf("failed to set maintenance mode '%v' at '%s': status %d: %s", enabled, requestURL, resp.statusCode, msg)
 		klog.Errorf("Failed to set maintenance mode to '%v' by requesting metasrv '%s': %v", enabled, metaHTTPServiceURL, err)
 		return err
 	}

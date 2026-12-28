@@ -24,6 +24,7 @@ import (
 	"testing"
 	"time"
 
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	corev1 "k8s.io/api/core/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
@@ -38,6 +39,11 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/controllers/common"
 	"github.com/GreptimeTeam/greptimedb-operator/controllers/constant"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
+)
+
+const (
+	testDrainEndpoint  = "/admin/datanode/drain"
+	testStatusEndpoint = "/admin/procedure/status"
 )
 
 func TestMigrateTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
@@ -94,6 +100,7 @@ func TestApplyScaleUpReFetchesTypedStatefulSet(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -152,6 +159,7 @@ func TestApplyRotateUpgradePatchesPartition(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -788,6 +796,7 @@ func TestCleanUpPreservesExplicitTempDatanodeGroupPVC(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -835,6 +844,7 @@ func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -928,6 +938,7 @@ func TestCleanUpPreservesFormalTempDatanodePVC(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -978,6 +989,7 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -1059,6 +1071,7 @@ func TestRetryMigrate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	newCluster := func() *v1alpha1.GreptimeDBCluster {
 		return &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
@@ -1196,6 +1209,7 @@ func TestMigrateNodeFailedWrapsRetryError(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	fakeClient := fake.NewClientBuilder().
@@ -1232,6 +1246,7 @@ func TestMigrateNodeHonorsDeadlineBeforePolling(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	cluster.Status.Datanode.MigrateRetryAt = ptr.To(metav1.NewTime(time.Now().Add(time.Minute)))
@@ -1272,6 +1287,7 @@ func TestMigrateNodeSkipsAlreadyMigratedNode(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	fakeClient := fake.NewClientBuilder().
@@ -1344,6 +1360,7 @@ func TestApplyPreservesLiveTemplateOnMetadataOnlyPatch(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -1432,6 +1449,7 @@ func TestClearMigrateMarker(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
@@ -1455,6 +1473,7 @@ func TestEnsureDatanodeScaleSafetyClearsStaleMigrate(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
@@ -1530,6 +1549,7 @@ func TestClearMigrateStateUsesPersistedStatus(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	newClient := func(stored *v1alpha1.GreptimeDBCluster) (client.Client, *DatanodeDeployer) {
 		fakeClient := fake.NewClientBuilder().
@@ -1603,6 +1623,7 @@ func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
 
 	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
 	fakeClient := fake.NewClientBuilder().
@@ -1640,5 +1661,616 @@ func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	}
 	if submitCalls != 1 {
 		t.Fatalf("submit calls = %d, want 1 (fresh resubmit)", submitCalls)
+	}
+}
+
+func TestReplicasChanged(t *testing.T) {
+	new := appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))}}
+	old := appsv1.StatefulSet{Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))}}
+	if replicasChanged(new, old) {
+		t.Fatal("replicasChanged(3,3) = true, want false")
+	}
+
+	old.Spec.Replicas = ptr.To(int32(2))
+	if !replicasChanged(new, old) {
+		t.Fatal("replicasChanged(3,2) = false, want true")
+	}
+
+	new.Spec.Replicas = nil
+	if replicasChanged(new, old) {
+		t.Fatal("replicasChanged(nil,2) = true, want false")
+	}
+}
+
+func TestAbortMigrateRegionResetsStatus(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec:                  v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{Enabled: true, Policy: v1alpha1.MigrateRegionPolicyRotate},
+			},
+		},
+	}
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{{NodeID: 2, ProcedureID: "p2", Status: common.ProcedureStateDone}}
+	cluster.Status.Datanode.MigrateFailures = 2
+	cluster.Status.Datanode.MigrateRetryAt = &metav1.Time{Time: time.Now().Add(time.Hour)}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	if err := d.abortMigrateRegion(context.Background(), cluster); !errors.Is(err, deployer.ErrMigrateInProgress) {
+		t.Fatalf("abortMigrateRegion() first call error = %v, want ErrMigrateInProgress", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion == nil || cluster.Status.Datanode.MigrateRegion.Phase != v1alpha1.DatanodeMigrateRegionPhaseCleanup {
+		t.Fatalf("MigrateRegion = %#v, want Cleanup phase after first abort call", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	// Second call: the temp group is deleted and the status is cleared.
+	if err := d.abortMigrateRegion(context.Background(), cluster); err != nil {
+		t.Fatalf("abortMigrateRegion() second call error = %v", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil after abort", cluster.Status.Datanode.MigrateRegion)
+	}
+	if len(cluster.Status.Datanode.Migrating) != 0 {
+		t.Fatalf("Migrating = %#v, want empty after abort", cluster.Status.Datanode.Migrating)
+	}
+	if cluster.Status.Datanode.MigrateFailures != 0 || cluster.Status.Datanode.MigrateRetryAt != nil {
+		t.Fatal("migrate retry state was not reset after abort")
+	}
+}
+
+func TestEnsureRotateMigrateRegionFinishesCleanupAfterRestart(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec:                  v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{Enabled: true, Policy: v1alpha1.MigrateRegionPolicyRotate},
+			},
+		},
+	}
+	// An aborted rollout transitions to Cleanup with its original ordinal (not
+	// -1). A fresh deployer (after a restart) must still finish the cleanup.
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseCleanup,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+
+	tempName := common.ResourceName("c", v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
+	tempSts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: "default"}}
+
+	newSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-datanode", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))},
+	}
+	oldSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: "c-datanode", Namespace: "default"},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))},
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, tempSts).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	if err := d.ensureRotateMigrateRegion(context.Background(), cluster, newSts, oldSts); err != nil {
+		t.Fatalf("ensureRotateMigrateRegion() error = %v", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil after cleanup", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	got := new(appsv1.StatefulSet)
+	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempSts), got)
+	if !apierrors.IsNotFound(err) {
+		t.Fatalf("temp statefulset should be deleted after cleanup, got err=%v", err)
+	}
+}
+
+func TestApplyCancelsRolloutWhenMigrationDisabled(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			// Migration is disabled (no MigrateRegionBeforeTermination), while a
+			// rolling upgrade is still recorded in the status.
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(2))},
+			},
+		},
+	}
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 1,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhasePrepareTemp,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+
+	oldSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: `{"replicas":3}`},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))},
+	}
+	newSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: `{"replicas":2}`},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(2))},
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, oldSts).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	err := d.Apply(context.Background(), cluster, []client.Object{newSts})
+	if !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil after disabling migration", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	// The pending scale-down must be applied rather than deferred.
+	got := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(newSts), got); err != nil {
+		t.Fatalf("get statefulset: %v", err)
+	}
+	if got.Spec.Replicas == nil || *got.Spec.Replicas != 2 {
+		t.Fatalf("statefulset replicas = %v, want 2 (scale applied)", got.Spec.Replicas)
+	}
+}
+
+func TestApplyCancelsCleanupRolloutWhenMigrationDisabled(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(2))},
+			},
+		},
+	}
+	// The final temp drain already succeeded; cleanup is due.
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: -1,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseCleanup,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+
+	tempName := common.ResourceName("c", v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
+	tempSts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: "default"}}
+
+	oldSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: `{"replicas":3}`},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3))},
+	}
+	newSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: `{"replicas":2}`},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(2))},
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, oldSts, tempSts).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	err := d.Apply(context.Background(), cluster, []client.Object{newSts})
+	if !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	// The pending Cleanup must be finished (temp group deleted) before clearing
+	// the status, otherwise the temp resources would be orphaned.
+	got := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempSts), got); !apierrors.IsNotFound(err) {
+		t.Fatalf("temp statefulset should be deleted during cleanup, got err=%v", err)
+	}
+}
+
+func TestApplyDefersTemplateWithoutAdoptingLiveDrift(t *testing.T) {
+	const manualDriftValue = "true"
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(2))},
+			},
+		},
+	}
+
+	// Intended v1 template (no drift), recorded in the last-applied annotation.
+	appliedTemplate := corev1.PodTemplateSpec{
+		ObjectMeta: metav1.ObjectMeta{Annotations: map[string]string{"app": "x"}},
+		Spec: corev1.PodSpec{
+			InitContainers: []corev1.Container{{Name: "initializer", Image: "init:v1"}},
+			Containers:     []corev1.Container{{Name: "main", Image: "db:v1"}},
+		},
+	}
+	// Live template drifted: someone added a manual annotation.
+	liveTemplate := *appliedTemplate.DeepCopy()
+	liveTemplate.Annotations["manual-drift"] = manualDriftValue
+
+	appliedSpec, err := json.Marshal(appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3)), Template: appliedTemplate})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	oldSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(appliedSpec)},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(3)), Template: liveTemplate},
+	}
+
+	// Intended v2 template.
+	v2Template := appliedTemplate.DeepCopy()
+	v2Template.Spec.Containers[0].Image = "db:v2"
+	v2Spec, err := json.Marshal(appsv1.StatefulSetSpec{Replicas: ptr.To(int32(2)), Template: *v2Template})
+	if err != nil {
+		t.Fatal(err)
+	}
+	newSts := &appsv1.StatefulSet{
+		TypeMeta: metav1.TypeMeta{Kind: "StatefulSet", APIVersion: "apps/v1"},
+		ObjectMeta: metav1.ObjectMeta{
+			Name:        "c-datanode",
+			Namespace:   "default",
+			Annotations: map[string]string{deployer.LastAppliedResourceSpec: string(v2Spec)},
+		},
+		Spec: appsv1.StatefulSetSpec{Replicas: ptr.To(int32(2)), Template: *v2Template},
+	}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, oldSts).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.Apply(context.Background(), cluster, []client.Object{newSts}); !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Apply() error = %v, want ErrSyncNotReady", err)
+	}
+
+	got := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(newSts), got); err != nil {
+		t.Fatalf("get statefulset: %v", err)
+	}
+
+	// The scale change must be applied and the live template drift preserved.
+	if got.Spec.Replicas == nil || *got.Spec.Replicas != 2 {
+		t.Fatalf("replicas = %v, want 2", got.Spec.Replicas)
+	}
+	if got.Spec.Template.Annotations["manual-drift"] != manualDriftValue {
+		t.Fatalf("live template drift should be preserved, got %v", got.Spec.Template.Annotations)
+	}
+
+	// The last-applied annotation must record the new replica count with the
+	// previous intended template (no drift), so a later rollback is detected.
+	var recorded appsv1.StatefulSetSpec
+	if err := json.Unmarshal([]byte(got.Annotations[deployer.LastAppliedResourceSpec]), &recorded); err != nil {
+		t.Fatalf("unmarshal recorded spec: %v", err)
+	}
+	if recorded.Replicas == nil || *recorded.Replicas != 2 {
+		t.Fatalf("recorded replicas = %v, want 2", recorded.Replicas)
+	}
+	if recorded.Template.Annotations["manual-drift"] == manualDriftValue {
+		t.Fatalf("recorded template should not adopt live drift, got %v", recorded.Template.Annotations)
+	}
+	if recorded.Template.Spec.Containers[0].Image != "db:v1" {
+		t.Fatalf("recorded template image = %s, want db:v1 (deferred)", recorded.Template.Spec.Containers[0].Image)
+	}
+}
+
+func TestMigrateNodeUnsupportedStatusPollKeepsProcedure(t *testing.T) {
+	// Regression test for a metasrv that accepts the drain submission (POST 200
+	// with a procedure ID) but then returns a bare 404 for the status poll. The
+	// 404 must surface as ErrDatanodeMigrateUnsupported while the accepted
+	// procedure stays in the tracker, so the caller preserves the temp group
+	// instead of treating it as an empty rejected submission.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": "p1"})
+		case testStatusEndpoint:
+			w.WriteHeader(http.StatusNotFound)
+			_ = json.NewEncoder(w).Encode(map[string]string{"error": "gone"})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"}}
+	fakeClient := fake.NewClientBuilder().
+		WithScheme(scheme).
+		WithObjects(cluster).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
+		Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+	tracker := &migrateTracker{proc: map[uint64]migrateProc{}}
+
+	migrated, err := d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
+	if migrated {
+		t.Fatal("migrateNode() migrated = true, want false")
+	}
+	if !errors.Is(err, common.ErrDatanodeMigrateUnsupported) {
+		t.Fatalf("migrateNode() error = %v, want ErrDatanodeMigrateUnsupported", err)
+	}
+	proc, ok := tracker.get(7)
+	if !ok || proc.procedureID != "p1" {
+		t.Fatalf("tracker entry = %#v (ok=%v), want procedure p1 retained as the acceptance signal", proc, ok)
+	}
+}
+
+func newRotateMigrateTestCluster() *v1alpha1.GreptimeDBCluster {
+	return &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(3))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
+					Enabled:   true,
+					Policy:    v1alpha1.MigrateRegionPolicyRotate,
+					TempGroup: &v1alpha1.TempDatanodeGroupSpec{},
+				},
+			},
+		},
+	}
+}
+
+func TestRotateMigrateFormalNodeRunningThenUnsupportedPreservesTempGroup(t *testing.T) {
+	var drains int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			drains++
+			if drains == 1 {
+				// The first drain reports an already-running migration (1006).
+				w.Header().Set("x-greptime-err-code", "1006")
+				w.Header().Set("x-greptime-err-retry-hint", "non_retryable")
+				w.WriteHeader(http.StatusInternalServerError)
+				_, _ = w.Write([]byte(`{"code":1006,"error":"Another drain procedure is running"}`))
+				return
+			}
+			// A later drain reports the migrate API is unsupported (bare 404).
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unsupported"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := newRotateMigrateTestCluster()
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+
+	tempName := common.ResourceName("c", v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
+	tempSts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: "default"}}
+	tempPVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: tempName + "-0", Namespace: "default"}}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, tempSts, tempPVC).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	// First reconcile: the drain reports already-running, so MigrateAccepted must
+	// be persisted even though no procedure ID is recorded.
+	if err := d.rotateMigrateFormalNode(context.Background(), cluster, srv.URL, -1, 0, 3); !errors.Is(err, deployer.ErrMigrateInProgress) {
+		t.Fatalf("first rotateMigrateFormalNode() error = %v, want ErrMigrateInProgress", err)
+	}
+	if !cluster.Status.Datanode.MigrateRegion.MigrateAccepted {
+		t.Fatal("MigrateAccepted = false after an already-running drain, want true")
+	}
+
+	// Second reconcile: the drain now 404s. The accepted/running signal must
+	// preserve the temp group instead of deleting it.
+	if err := d.rotateMigrateFormalNode(context.Background(), cluster, srv.URL, -1, 0, 3); err != nil {
+		t.Fatalf("second rotateMigrateFormalNode() error = %v", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	gotSts := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempSts), gotSts); err != nil {
+		t.Fatalf("temp StatefulSet should survive, got err=%v", err)
+	}
+	gotPVC := new(corev1.PersistentVolumeClaim)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempPVC), gotPVC); err != nil {
+		t.Fatalf("temp PVC should survive, got err=%v", err)
+	}
+}
+
+func TestRotateMigrateFormalNodeProcedureGoneThenUnsupportedPreservesTempGroup(t *testing.T) {
+	var drains int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			drains++
+			if drains == 1 {
+				_, _ = w.Write([]byte(`{"procedure_id":"p1"}`))
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unsupported"}`))
+		case testStatusEndpoint:
+			w.Header().Set("x-greptime-err-code", "1013")
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"code":1013,"error":"Procedure not found"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := newRotateMigrateTestCluster()
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+
+	tempName := common.ResourceName("c", v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
+	tempSts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: "default"}}
+	tempPVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: tempName + "-0", Namespace: "default"}}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, tempSts, tempPVC).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: &statusNoopClient{Client: fakeClient}}}
+
+	// First reconcile: the drain is accepted (200) but the status poll reports
+	// ResourceNotFound (1013). The procedure is dropped, but MigrateAccepted must
+	// be persisted because the accepted drain may have moved regions.
+	if err := d.rotateMigrateFormalNode(context.Background(), cluster, srv.URL, -1, 0, 3); err == nil {
+		t.Fatal("first rotateMigrateFormalNode() error = nil, want a retry error")
+	}
+	if !cluster.Status.Datanode.MigrateRegion.MigrateAccepted {
+		t.Fatal("MigrateAccepted = false after an accepted drain whose procedure was dropped, want true")
+	}
+
+	// Second reconcile: the retried drain 404s. The accepted signal must preserve
+	// the temp group. Clear the backoff first to simulate the retry deadline
+	// having passed.
+	cluster.Status.Datanode.MigrateRetryAt = nil
+	cluster.Status.Datanode.MigrateFailures = 0
+	if err := d.rotateMigrateFormalNode(context.Background(), cluster, srv.URL, -1, 0, 3); err != nil {
+		t.Fatalf("second rotateMigrateFormalNode() error = %v", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	gotSts := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempSts), gotSts); err != nil {
+		t.Fatalf("temp StatefulSet should survive, got err=%v", err)
+	}
+	gotPVC := new(corev1.PersistentVolumeClaim)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempPVC), gotPVC); err != nil {
+		t.Fatalf("temp PVC should survive, got err=%v", err)
+	}
+}
+
+func TestRotateMigrateFormalNodeAcceptedThenBareStatus404PreservesTempGroup(t *testing.T) {
+	// POST /drain returns 200 with a procedure ID, then GET /procedure/status
+	// returns a bare 404 (no 1013/1004 code) in the same migrateNode call. The
+	// accepted procedure must count as acceptance so the temp group is preserved.
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			_, _ = w.Write([]byte(`{"procedure_id":"p1"}`))
+		case testStatusEndpoint:
+			w.WriteHeader(http.StatusNotFound)
+			_, _ = w.Write([]byte(`{"error":"unsupported"}`))
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := newRotateMigrateTestCluster()
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+
+	tempName := common.ResourceName("c", v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
+	tempSts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: "default"}}
+	tempPVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{Name: tempName + "-0", Namespace: "default"}}
+
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, tempSts, tempPVC).WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	// The drain is accepted but its status poll 404s. The accepted procedure is
+	// still in the tracker, so MigrateRegion must be cleared (preserve), not
+	// persisted as Cleanup.
+	if err := d.rotateMigrateFormalNode(context.Background(), cluster, srv.URL, -1, 0, 3); err != nil {
+		t.Fatalf("rotateMigrateFormalNode() error = %v", err)
+	}
+	if cluster.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("MigrateRegion = %#v, want nil (preserved, not Cleanup)", cluster.Status.Datanode.MigrateRegion)
+	}
+
+	// Reload the cluster status like the next reconcile would and confirm the
+	// temp resources still exist.
+	reloaded := new(v1alpha1.GreptimeDBCluster)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(cluster), reloaded); err != nil {
+		t.Fatalf("reload cluster: %v", err)
+	}
+	if reloaded.Status.Datanode.MigrateRegion != nil {
+		t.Fatalf("reloaded MigrateRegion = %#v, want nil", reloaded.Status.Datanode.MigrateRegion)
+	}
+	gotSts := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempSts), gotSts); err != nil {
+		t.Fatalf("temp StatefulSet should survive, got err=%v", err)
+	}
+	gotPVC := new(corev1.PersistentVolumeClaim)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(tempPVC), gotPVC); err != nil {
+		t.Fatalf("temp PVC should survive, got err=%v", err)
 	}
 }

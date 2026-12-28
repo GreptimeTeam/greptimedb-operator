@@ -36204,6 +36204,8 @@ spec:
                     type: integer
                   migrateRegion:
                     properties:
+                      migrateAccepted:
+                        type: boolean
                       ordinal:
                         format: int32
                         type: integer
