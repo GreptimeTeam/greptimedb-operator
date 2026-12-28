@@ -64,7 +64,12 @@ func (c *httpSQLClient) exec(ctx context.Context, sql string) error {
 		return err
 	}
 	defer resp.Body.Close()
-	body, _ := io.ReadAll(resp.Body)
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		// An HTTP 200 whose body is truncated before Content-Length is read is
+		// still an interruption; propagate it instead of counting success.
+		return fmt.Errorf("read response: %w", err)
+	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("status %d: %s", resp.StatusCode, truncateString(string(body), 200))
 	}
@@ -79,16 +84,21 @@ type rwLoadCounters struct {
 }
 
 // startRWLoad starts a continuous read/write workload against the frontend HTTP
-// SQL endpoint and returns a stop function plus the counters.
+// SQL endpoint. Writes are distributed across the 120 key ranges of the
+// many_regions table so the workload exercises the migrating partitions, and
+// reads count the table so any temporary partition unavailability is caught. The
+// returned stop function is idempotent.
 func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, readInterval time.Duration) (func(), *rwLoadCounters) {
 	counters := &rwLoadCounters{}
-	if err := client.exec(ctx, "CREATE TABLE IF NOT EXISTS rw_test (a INT PRIMARY KEY, ts TIMESTAMP TIME INDEX, v STRING)"); err != nil {
-		return func() {}, nil
-	}
 
 	stop := make(chan struct{})
-	var wg sync.WaitGroup
+	var (
+		stopOnce sync.Once
+		wg       sync.WaitGroup
+	)
 
+	// Writes land on one of the 120 partitions with a primary key that never
+	// collides with the seed rows (seed keys use a%1000 == 7).
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -101,7 +111,10 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 				return
 			case <-ticker.C:
 				seq++
-				if err := client.exec(ctx, fmt.Sprintf("INSERT INTO rw_test VALUES (%d, NOW(), 'v%d')", seq, seq)); err != nil {
+				partition := seq % 120
+				residue := 8 + seq/120
+				a := partition*1000 + residue
+				if err := client.exec(ctx, fmt.Sprintf("INSERT INTO many_regions VALUES (%d, 'w', NOW())", a)); err != nil {
 					counters.writeFail.Add(1)
 				} else {
 					counters.writeOK.Add(1)
@@ -110,6 +123,7 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 		}
 	}()
 
+	// Reads scan the whole partitioned table.
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
@@ -120,7 +134,7 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 			case <-stop:
 				return
 			case <-ticker.C:
-				if err := client.exec(ctx, "SELECT COUNT(*) AS c FROM rw_test"); err != nil {
+				if err := client.exec(ctx, "SELECT count(*) FROM many_regions"); err != nil {
 					counters.readFail.Add(1)
 				} else {
 					counters.readOK.Add(1)
@@ -130,8 +144,10 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 	}()
 
 	return func() {
-		close(stop)
-		wg.Wait()
+		stopOnce.Do(func() {
+			close(stop)
+			wg.Wait()
+		})
 	}, counters
 }
 
@@ -204,6 +220,8 @@ func TestMigrateRegionReadWrite(ctx context.Context, h *helper.Helper) {
 	By("Start the continuous read/write workload")
 	stopRW, counters := startRWLoad(ctx, httpClient, 200*time.Millisecond, time.Second)
 	Expect(counters).NotTo(BeNil(), "failed to start read/write workload")
+	// Ensure the workload is torn down even if a later assertion fails.
+	DeferCleanup(stopRW)
 
 	By("Trigger a rolling update by changing the pod template annotation")
 	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
@@ -257,9 +275,16 @@ func TestMigrateRegionReadWrite(ctx context.Context, h *helper.Helper) {
 		conn.Close()
 		return nil
 	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
-	count, err := h.QuerySQLCount(ctx, postgresAddr, "SELECT count(*) FROM many_regions")
-	Expect(err).NotTo(HaveOccurred(), "failed to query many_regions count")
-	Expect(count).To(Equal(120), "many_regions should still have the 120 seeded rows")
+
+	// The 120 seed rows (b = 'p0'..'p119') must all survive, and the workload
+	// writes (b = 'w') must have landed.
+	seedCount, err := h.QuerySQLCount(ctx, postgresAddr, "SELECT count(*) FROM many_regions WHERE b LIKE 'p%'")
+	Expect(err).NotTo(HaveOccurred(), "failed to query seed row count")
+	Expect(seedCount).To(Equal(120), "many_regions should still have the 120 seeded rows")
+
+	writeCount, err := h.QuerySQLCount(ctx, postgresAddr, "SELECT count(*) FROM many_regions WHERE b = 'w'")
+	Expect(err).NotTo(HaveOccurred(), "failed to query workload write count")
+	Expect(writeCount).To(BeNumerically(">", 0), "the workload writes should have landed")
 
 	By("Kill the port forwarding process")
 	h.KillPortForwardProcess()

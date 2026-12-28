@@ -25,6 +25,7 @@ import (
 
 	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
+	apierrors "k8s.io/apimachinery/pkg/api/errors"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -68,16 +69,16 @@ func runMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, veri
 	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
 
+	tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
 	if verifyTempGroup {
 		By("Check that the temp datanode group is not created before a rolling upgrade")
 		tempSts := new(appsv1.StatefulSet)
-		tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
-		Expect(err).To(HaveOccurred(), "temp datanode statefulset should not exist before a rolling upgrade")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "temp datanode statefulset should not exist before a rolling upgrade")
 
 		tempPM := new(monitoringv1.PodMonitor)
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempPM)
-		Expect(err).To(HaveOccurred(), "temp datanode podmonitor should not exist before a rolling upgrade")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "temp datanode podmonitor should not exist before a rolling upgrade")
 	}
 
 	By("Execute distributed SQL test")
@@ -108,6 +109,27 @@ func runMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, veri
 	})
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster")
 
+	By("Wait for the rolling upgrade to start")
+	Eventually(func() bool {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			return false
+		}
+		return testCluster.Status.Datanode.MigrateRegion != nil
+	}, 2*time.Minute, time.Second).Should(BeTrue())
+
+	if verifyTempGroup {
+		By("Check that the temp datanode group is created during the rolling upgrade")
+		tempSts := new(appsv1.StatefulSet)
+		Eventually(func() error {
+			return h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
+		}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred(), "temp datanode statefulset should exist during the rolling upgrade")
+
+		tempPM := new(monitoringv1.PodMonitor)
+		Eventually(func() error {
+			return h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempPM)
+		}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred(), "temp datanode podmonitor should exist during the rolling upgrade")
+	}
+
 	By("Wait for the rolling upgrade to complete")
 	Eventually(func() error {
 		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
@@ -123,20 +145,14 @@ func runMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, veri
 	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
 
 	if verifyTempGroup {
-		By("Check that the Rotate rolling upgrade has finished")
-		err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
-		Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
-		Expect(testCluster.Status.Datanode.MigrateRegion).To(BeNil(), "rolling upgrade should have completed")
-
 		By("Check that the temp datanode group is deleted after completion")
 		tempSts := new(appsv1.StatefulSet)
-		tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
-		Expect(err).To(HaveOccurred(), "temp datanode statefulset should be deleted after the rolling upgrade completes")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "temp datanode statefulset should be deleted after the rolling upgrade completes")
 
 		tempPM := new(monitoringv1.PodMonitor)
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempPM)
-		Expect(err).To(HaveOccurred(), "temp datanode podmonitor should be deleted after the rolling upgrade completes")
+		Expect(apierrors.IsNotFound(err)).To(BeTrue(), "temp datanode podmonitor should be deleted after the rolling upgrade completes")
 	}
 
 	By("Verify the data is still readable and writable after the rolling upgrade")

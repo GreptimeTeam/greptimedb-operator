@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	corev1 "k8s.io/api/core/v1"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 
@@ -31,9 +32,21 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/tests/e2e/helper"
 )
 
+// datanodePodRollingAnnotation returns the e2e.greptime.io/rolling annotation of
+// the datanode pod at the given ordinal.
+func datanodePodRollingAnnotation(ctx context.Context, h *helper.Helper, cluster *greptimev1alpha1.GreptimeDBCluster, ordinal int32) (string, error) {
+	podName := fmt.Sprintf("%s-%d", common.ResourceName(cluster.Name, greptimev1alpha1.DatanodeRoleKind), ordinal)
+	pod := new(corev1.Pod)
+	if err := h.Get(ctx, client.ObjectKey{Name: podName, Namespace: cluster.Namespace}, pod); err != nil {
+		return "", err
+	}
+	return pod.Annotations["e2e.greptime.io/rolling"], nil
+}
+
 // TestMigrateRegionScaleAndRoll applies a scale-down and a pod-template change
-// in a single update. The operator must apply the scale first and then migrate
-// the surviving pods before restarting them.
+// in a single update. The operator must apply the scale first with the old
+// template, then migrate the surviving pods before restarting them with the new
+// template.
 func TestMigrateRegionScaleAndRoll(ctx context.Context, h *helper.Helper) {
 	const (
 		testSQLFile = "./testdata/sql/cluster/migrate.sql"
@@ -91,13 +104,36 @@ func TestMigrateRegionScaleAndRoll(ctx context.Context, h *helper.Helper) {
 	err = h.Update(ctx, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster")
 
-	By("Wait for the scale-down and rolling upgrade to complete")
+	By("Wait for the scale-down to complete")
 	Eventually(func() error {
 		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
 			return err
 		}
 		if testCluster.Status.Datanode.Replicas != 2 || testCluster.Status.Datanode.ReadyReplicas != 2 {
 			return fmt.Errorf("datanode is not scaled down yet: replicas=%d ready=%d", testCluster.Status.Datanode.Replicas, testCluster.Status.Datanode.ReadyReplicas)
+		}
+		return nil
+	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
+
+	By("Check the surviving pods still run the old template before the rolling upgrade starts")
+	for _, ordinal := range []int32{0, 1} {
+		ann, err := datanodePodRollingAnnotation(ctx, h, testCluster, ordinal)
+		Expect(err).NotTo(HaveOccurred(), "failed to get datanode-%d rolling annotation", ordinal)
+		Expect(ann).To(Equal("v1"), "datanode-%d should still run the old template before the rolling upgrade", ordinal)
+	}
+
+	By("Wait for the rolling upgrade to start")
+	Eventually(func() bool {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			return false
+		}
+		return testCluster.Status.Datanode.MigrateRegion != nil
+	}, 2*time.Minute, time.Second).Should(BeTrue())
+
+	By("Wait for the rolling upgrade to complete")
+	Eventually(func() error {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			return err
 		}
 		if testCluster.Status.Datanode.MigrateRegion != nil {
 			return fmt.Errorf("rolling upgrade is still in progress: %v", testCluster.Status.Datanode.MigrateRegion)
@@ -107,6 +143,13 @@ func TestMigrateRegionScaleAndRoll(ctx context.Context, h *helper.Helper) {
 		}
 		return nil
 	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
+
+	By("Check the surviving pods now run the new template")
+	for _, ordinal := range []int32{0, 1} {
+		ann, err := datanodePodRollingAnnotation(ctx, h, testCluster, ordinal)
+		Expect(err).NotTo(HaveOccurred(), "failed to get datanode-%d rolling annotation", ordinal)
+		Expect(ann).To(Equal("v2"), "datanode-%d should run the new template after the rolling upgrade", ordinal)
+	}
 
 	By("Verify the data is still readable and writable")
 	err = h.RunSQLTest(ctx, frontendAddr, verifySQL)

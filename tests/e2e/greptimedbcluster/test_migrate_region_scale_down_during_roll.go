@@ -106,17 +106,24 @@ func TestMigrateRegionScaleDownDuringRoll(ctx context.Context, h *helper.Helper)
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster replicas")
 
 	By("The StatefulSet replica count must stay at 3 while the rolling upgrade is in progress")
-	Eventually(func() error {
+	stsName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind)
+	deadline := time.Now().Add(10 * time.Minute)
+	for time.Now().Before(deadline) {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
+		}
+		if testCluster.Status.Datanode.MigrateRegion == nil {
+			break
+		}
 		sts := new(appsv1.StatefulSet)
-		stsName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind)
 		if err := h.Get(ctx, client.ObjectKey{Name: stsName, Namespace: testCluster.Namespace}, sts); err != nil {
-			return err
+			Expect(err).NotTo(HaveOccurred(), "failed to get datanode statefulset")
 		}
-		if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 3 {
-			return fmt.Errorf("datanode statefulset replicas = %v, want 3 (scale deferred during rollout)", sts.Spec.Replicas)
-		}
-		return nil
-	}, 5*time.Minute, time.Second).ShouldNot(HaveOccurred())
+		Expect(sts.Spec.Replicas).NotTo(BeNil(), "datanode statefulset replicas should be set")
+		Expect(*sts.Spec.Replicas).To(Equal(int32(3)), "scale-down must be deferred while the rolling upgrade is active")
+		time.Sleep(time.Second)
+	}
+	Expect(testCluster.Status.Datanode.MigrateRegion).To(BeNil(), "rolling upgrade should have completed within the timeout")
 
 	By("Wait for the rolling upgrade to complete and the deferred scale-down to be applied")
 	Eventually(func() error {

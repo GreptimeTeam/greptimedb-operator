@@ -79,6 +79,19 @@ func TestMigrateRegionScaleUp(ctx context.Context, h *helper.Helper) {
 	err = h.RunSQLTest(ctx, frontendAddr, testSQLFile)
 	Expect(err).NotTo(HaveOccurred(), "failed to run sql test")
 
+	By("Port forward the metasrv HTTP service")
+	metaAddr, err := h.PortForward(ctx, testCluster.Namespace, common.ResourceName(testCluster.Name, greptimev1alpha1.MetaRoleKind), int(testCluster.Spec.Meta.HTTPPort))
+	Expect(err).NotTo(HaveOccurred(), "failed to port forward metasrv http service")
+	metaURL := fmt.Sprintf("http://%s", metaAddr)
+	Eventually(func() error {
+		conn, err := net.Dial("tcp", metaAddr)
+		if err != nil {
+			return err
+		}
+		conn.Close()
+		return nil
+	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
+
 	By("Scale the datanode down from 3 replicas to 1")
 	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
@@ -103,6 +116,14 @@ func TestMigrateRegionScaleUp(ctx context.Context, h *helper.Helper) {
 		return nil
 	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
 
+	By("Check the removed nodes are fenced after scale-down")
+	for _, ordinal := range []int32{1, 2} {
+		nodeID := common.DatanodeNodeID(ordinal, -1, 0)
+		schedulable, err := common.DatanodeSchedulingStatus(ctx, metaURL, nodeID)
+		Expect(err).NotTo(HaveOccurred(), "failed to query scheduling status of datanode %d", nodeID)
+		Expect(schedulable).To(BeFalse(), "datanode %d should be fenced after scale-down", nodeID)
+	}
+
 	By("Scale the datanode back up from 1 replica to 3")
 	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
@@ -123,6 +144,14 @@ func TestMigrateRegionScaleUp(ctx context.Context, h *helper.Helper) {
 		}
 		return nil
 	}, 5*time.Minute, time.Second).ShouldNot(HaveOccurred())
+
+	By("Check the re-added nodes are schedulable again after scale-up")
+	for _, ordinal := range []int32{1, 2} {
+		nodeID := common.DatanodeNodeID(ordinal, -1, 0)
+		schedulable, err := common.DatanodeSchedulingStatus(ctx, metaURL, nodeID)
+		Expect(err).NotTo(HaveOccurred(), "failed to query scheduling status of datanode %d", nodeID)
+		Expect(schedulable).To(BeTrue(), "datanode %d should be schedulable after scale-up", nodeID)
+	}
 
 	By("Verify the data is still readable after scale-down and scale-up")
 	count, err := h.QuerySQLCount(ctx, frontendAddr, "SELECT count(*) FROM migrate_table")
