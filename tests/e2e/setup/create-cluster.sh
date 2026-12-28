@@ -205,6 +205,41 @@ function deploy_greptimedb_operator() {
   echo -e "${GREEN}<= GreptimeDB operator is deployed.${RESET}"
 }
 
+# Deploy the Prometheus PodMonitor CRD so clusters with prometheusMonitor enabled
+# can create PodMonitors. The migrate Rotate test verifies the temp group's
+# PodMonitor is cleaned up.
+function deploy_podmonitor_crd() {
+  echo -e "${GREEN}=> Deploy PodMonitor CRD...${RESET}"
+  cat <<EOF | kubectl apply -f -
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  name: podmonitors.monitoring.coreos.com
+spec:
+  group: monitoring.coreos.com
+  names:
+    kind: PodMonitor
+    listKind: PodMonitorList
+    plural: podmonitors
+    singular: podmonitor
+  scope: Namespaced
+  versions:
+    - name: v1
+      served: true
+      storage: true
+      schema:
+        openAPIV3Schema:
+          type: object
+          properties:
+            spec:
+              type: object
+              x-kubernetes-preserve-unknown-fields: true
+      subresources:
+        status: {}
+EOF
+  echo -e "${GREEN}<= PodMonitor CRD is deployed.${RESET}"
+}
+
 # Deploy etcd cluster that used for metasrv.
 function deploy_etcd_cluster() {
   echo -e "${GREEN}=> Deploy etcd cluster...${RESET}"
@@ -487,6 +522,7 @@ function main() {
   create_kind_cluster
   deploy_cloud_provider_kind
   deploy_greptimedb_operator
+  deploy_podmonitor_crd
   deploy_etcd_cluster
   deploy_postgresql
   deploy_mysql

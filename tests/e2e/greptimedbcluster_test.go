@@ -55,6 +55,22 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 		greptimedbcluster.TestMigrateRegionScaleDown(ctx, h)
 	})
 
+	It("Test migrate region scale-up", func() {
+		greptimedbcluster.TestMigrateRegionScaleUp(ctx, h)
+	})
+
+	It("Test migrate region with simultaneous scale-down and rolling upgrade", func() {
+		greptimedbcluster.TestMigrateRegionScaleAndRoll(ctx, h)
+	})
+
+	It("Test migrate region scale-down during rolling upgrade", func() {
+		greptimedbcluster.TestMigrateRegionScaleDownDuringRoll(ctx, h)
+	})
+
+	It("Test migrate region read/write interruption", func() {
+		greptimedbcluster.TestMigrateRegionReadWrite(ctx, h)
+	})
+
 	It("Test a cluster with dedicated WAL", func() {
 		greptimedbcluster.TestClusterDedicatedWAL(ctx, h)
 	})

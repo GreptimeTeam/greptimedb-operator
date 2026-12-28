@@ -1,0 +1,265 @@
+// Copyright 2026 Greptime Team
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package greptimedbcluster
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	. "github.com/onsi/ginkgo/v2"
+	. "github.com/onsi/gomega"
+
+	"sigs.k8s.io/controller-runtime/pkg/client"
+
+	greptimev1alpha1 "github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/common"
+	"github.com/GreptimeTeam/greptimedb-operator/tests/e2e/helper"
+)
+
+// httpSQLClient executes a single SQL statement against the frontend HTTP SQL
+// endpoint.
+type httpSQLClient struct {
+	httpClient *http.Client
+	sqlURL     string
+}
+
+func newHTTPSQLClient(httpBaseURL string) *httpSQLClient {
+	return &httpSQLClient{
+		httpClient: &http.Client{Timeout: 30 * time.Second},
+		sqlURL:     fmt.Sprintf("%s/v1/sql?db=public", httpBaseURL),
+	}
+}
+
+func (c *httpSQLClient) exec(ctx context.Context, sql string) error {
+	form := url.Values{}
+	form.Set("sql", sql)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.sqlURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	resp, err := c.httpClient.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK {
+		return fmt.Errorf("status %d: %s", resp.StatusCode, truncateString(string(body), 200))
+	}
+	return nil
+}
+
+type rwLoadCounters struct {
+	writeOK   atomic.Int64
+	writeFail atomic.Int64
+	readOK    atomic.Int64
+	readFail  atomic.Int64
+}
+
+// startRWLoad starts a continuous read/write workload against the frontend HTTP
+// SQL endpoint and returns a stop function plus the counters.
+func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, readInterval time.Duration) (func(), *rwLoadCounters) {
+	counters := &rwLoadCounters{}
+	if err := client.exec(ctx, "CREATE TABLE IF NOT EXISTS rw_test (a INT PRIMARY KEY, ts TIMESTAMP TIME INDEX, v STRING)"); err != nil {
+		return func() {}, nil
+	}
+
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		var seq int64
+		ticker := time.NewTicker(writeInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				seq++
+				if err := client.exec(ctx, fmt.Sprintf("INSERT INTO rw_test VALUES (%d, NOW(), 'v%d')", seq, seq)); err != nil {
+					counters.writeFail.Add(1)
+				} else {
+					counters.writeOK.Add(1)
+				}
+			}
+		}
+	}()
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		ticker := time.NewTicker(readInterval)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-stop:
+				return
+			case <-ticker.C:
+				if err := client.exec(ctx, "SELECT COUNT(*) AS c FROM rw_test"); err != nil {
+					counters.readFail.Add(1)
+				} else {
+					counters.readOK.Add(1)
+				}
+			}
+		}
+	}()
+
+	return func() {
+		close(stop)
+		wg.Wait()
+	}, counters
+}
+
+func truncateString(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[:n]
+}
+
+// TestMigrateRegionReadWrite runs a continuous read/write workload against a
+// 120-partition cluster while a Rotate rolling upgrade drains the datanodes,
+// asserting the workload is not interrupted and the data survives.
+func TestMigrateRegionReadWrite(ctx context.Context, h *helper.Helper) {
+	const (
+		testSQLFile = "./testdata/sql/cluster/many_regions.sql"
+		crFile      = "./testdata/resources/cluster/migrate-rw/cluster.yaml"
+	)
+
+	By("greptimecluster migrate read/write interruption test")
+
+	testCluster := new(greptimev1alpha1.GreptimeDBCluster)
+	err := h.LoadCR(crFile, testCluster)
+	Expect(err).NotTo(HaveOccurred(), "failed to load greptimedbcluster yaml file")
+
+	err = h.Create(ctx, testCluster)
+	Expect(err).NotTo(HaveOccurred(), "failed to create greptimedbcluster")
+
+	By("Check the status of testCluster")
+	Eventually(func() error {
+		clusterPhase, err := h.GetPhase(ctx, testCluster.Namespace, testCluster.Name, new(greptimev1alpha1.GreptimeDBCluster))
+		if err != nil {
+			return err
+		}
+		if clusterPhase != greptimev1alpha1.PhaseRunning {
+			return fmt.Errorf("cluster is not running")
+		}
+		return nil
+	}, 5*time.Minute, time.Second).ShouldNot(HaveOccurred())
+
+	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
+	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
+
+	By("Port forward the frontend HTTP service")
+	frontendName := common.ResourceName(testCluster.Name, greptimev1alpha1.FrontendRoleKind)
+	httpAddr, err := h.PortForward(ctx, testCluster.Namespace, frontendName, int(testCluster.Spec.HTTPPort))
+	Expect(err).NotTo(HaveOccurred(), "failed to port forward frontend http service")
+	Eventually(func() error {
+		conn, err := net.Dial("tcp", httpAddr)
+		if err != nil {
+			return err
+		}
+		conn.Close()
+		return nil
+	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
+
+	httpClient := newHTTPSQLClient(fmt.Sprintf("http://%s", httpAddr))
+
+	By("Create the 120-partition table and seed data")
+	data, err := os.ReadFile(testSQLFile)
+	Expect(err).NotTo(HaveOccurred(), "failed to read sql file")
+	for _, stmt := range strings.Split(string(data), ";") {
+		if strings.TrimSpace(stmt) == "" {
+			continue
+		}
+		err = httpClient.exec(ctx, stmt)
+		Expect(err).NotTo(HaveOccurred(), "failed to execute %q", strings.TrimSpace(stmt))
+	}
+
+	By("Start the continuous read/write workload")
+	stopRW, counters := startRWLoad(ctx, httpClient, 200*time.Millisecond, time.Second)
+	Expect(counters).NotTo(BeNil(), "failed to start read/write workload")
+
+	By("Trigger a rolling update by changing the pod template annotation")
+	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
+	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")
+	if testCluster.Spec.Datanode.Template == nil {
+		testCluster.Spec.Datanode.Template = &greptimev1alpha1.PodTemplateSpec{}
+	}
+	testCluster.Spec.Datanode.Template.Annotations = map[string]string{"e2e.greptime.io/rolling": "v2"}
+	err = h.Update(ctx, testCluster)
+	Expect(err).NotTo(HaveOccurred(), "failed to update cluster")
+
+	By("Wait for the rolling upgrade to complete")
+	Eventually(func() error {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			return err
+		}
+		if testCluster.Status.Datanode.MigrateRegion != nil {
+			return fmt.Errorf("rolling upgrade is still in progress: %v", testCluster.Status.Datanode.MigrateRegion)
+		}
+		if testCluster.Status.ClusterPhase != greptimev1alpha1.PhaseRunning {
+			return fmt.Errorf("cluster is not running")
+		}
+		return nil
+	}, 10*time.Minute, time.Second).ShouldNot(HaveOccurred())
+
+	By("Stop the read/write workload")
+	stopRW()
+
+	By("Assert the read/write workload was not interrupted")
+	Expect(counters.writeFail.Load()).To(BeZero(), "writes should not fail during the rolling upgrade")
+	Expect(counters.readFail.Load()).To(BeZero(), "reads should not fail during the rolling upgrade")
+	Expect(counters.writeOK.Load()).To(BeNumerically(">", 0), "some writes should have succeeded")
+	Expect(counters.readOK.Load()).To(BeNumerically(">", 0), "some reads should have succeeded")
+
+	By("Verify the 120-partition data survives")
+	postgresAddr, err := h.PortForward(ctx, testCluster.Namespace, frontendName, int(testCluster.Spec.PostgreSQLPort))
+	Expect(err).NotTo(HaveOccurred(), "failed to port forward frontend postgres service")
+	Eventually(func() error {
+		conn, err := net.Dial("tcp", postgresAddr)
+		if err != nil {
+			return err
+		}
+		conn.Close()
+		return nil
+	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
+	count, err := h.QuerySQLCount(ctx, postgresAddr, "SELECT count(*) FROM many_regions")
+	Expect(err).NotTo(HaveOccurred(), "failed to query many_regions count")
+	Expect(count).To(Equal(120), "many_regions should still have the 120 seeded rows")
+
+	By("Kill the port forwarding process")
+	h.KillPortForwardProcess()
+
+	By("Delete cluster")
+	err = h.Delete(ctx, testCluster)
+	Expect(err).NotTo(HaveOccurred(), "failed to delete cluster")
+	Eventually(func() error {
+		return h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
+	}, helper.DefaultTimeout, time.Second).Should(HaveOccurred())
+}

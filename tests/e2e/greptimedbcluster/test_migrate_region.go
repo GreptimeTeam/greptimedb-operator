@@ -23,6 +23,7 @@ import (
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
 
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/client-go/util/retry"
 	"sigs.k8s.io/controller-runtime/pkg/client"
@@ -73,6 +74,10 @@ func runMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, veri
 		tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
 		Expect(err).To(HaveOccurred(), "temp datanode statefulset should not exist before a rolling upgrade")
+
+		tempPM := new(monitoringv1.PodMonitor)
+		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempPM)
+		Expect(err).To(HaveOccurred(), "temp datanode podmonitor should not exist before a rolling upgrade")
 	}
 
 	By("Execute distributed SQL test")
@@ -128,6 +133,10 @@ func runMigrateRegion(ctx context.Context, h *helper.Helper, crFile string, veri
 		tempName := common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind, "temp")
 		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempSts)
 		Expect(err).To(HaveOccurred(), "temp datanode statefulset should be deleted after the rolling upgrade completes")
+
+		tempPM := new(monitoringv1.PodMonitor)
+		err = h.Get(ctx, client.ObjectKey{Name: tempName, Namespace: testCluster.Namespace}, tempPM)
+		Expect(err).To(HaveOccurred(), "temp datanode podmonitor should be deleted after the rolling upgrade completes")
 	}
 
 	By("Verify the data is still readable and writable after the rolling upgrade")
