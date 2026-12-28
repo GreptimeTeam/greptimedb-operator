@@ -776,7 +776,11 @@ func (d *DatanodeDeployer) waitTrackedMigrate(ctx context.Context, cluster *v1al
 	status, procError, err := common.ProcedureStatus(ctx, metaURL, proc.procedureID)
 	if err != nil {
 		if stderrors.Is(err, common.ErrDatanodeMigrateProcedureNotFound) {
-			tracker.delete(nodeID)
+			// Nothing is left to poll, but keep the marker until scheduling is
+			// actually restored. Otherwise a failed mark-schedulable would lose
+			// the fact that this surviving node is still fenced.
+			proc.status = common.ProcedureStateDone
+			tracker.put(nodeID, proc)
 			return true, nil
 		}
 		if stderrors.Is(err, common.ErrDatanodeMigrateUnsupported) {
@@ -932,7 +936,18 @@ func (d *DatanodeDeployer) migrateNode(ctx context.Context, cluster *v1alpha1.Gr
 // persistMigrateStatus mirrors the tracker into the cluster's DatanodeStatus.Migrating.
 func (d *DatanodeDeployer) persistMigrateStatus(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, tracker *migrateTracker) error {
 	migrating := tracker.snapshot()
-	if reflect.DeepEqual(cluster.Status.Datanode.Migrating, migrating) {
+
+	// Compare against the persisted status, not the in-memory status:
+	// clearMigrateMarker mutates both the tracker and cluster.Status, so an
+	// in-memory comparison can skip persisting a marker removal and leave a
+	// stale Done marker in the API server that a later scale-down would trust.
+	persisted := new(v1alpha1.GreptimeDBCluster)
+	if err := d.Get(ctx, client.ObjectKeyFromObject(cluster), persisted); err != nil {
+		klog.Errorf("Failed to get cluster before updating migrate status: %s", err)
+		return err
+	}
+	if reflect.DeepEqual(persisted.Status.Datanode.Migrating, migrating) {
+		cluster.Status.Datanode.Migrating = migrating
 		return nil
 	}
 

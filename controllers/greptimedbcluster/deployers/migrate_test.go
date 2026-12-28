@@ -445,6 +445,238 @@ func TestScaleDownPodsHandlesDesiredReplicaChangeMidDrain(t *testing.T) {
 	})
 }
 
+func TestScaleDownPodsPersistsRetainedNodeMarkerRemoval(t *testing.T) {
+	var (
+		mu        sync.Mutex
+		submitted []uint64
+		restored  []uint64
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			var req struct {
+				NodeID uint64 `json:"node_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			submitted = append(submitted, req.NodeID)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": fmt.Sprintf("p-%d", req.NodeID)})
+		case testStatusEndpoint:
+			procID := r.URL.Query().Get("procedure_id")
+			if procID == "p-2" {
+				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": common.ProcedureStateRunning})
+				return
+			}
+			w.WriteHeader(http.StatusNotFound)
+		case "/admin/datanode/mark-schedulable":
+			var req struct {
+				NodeID uint64 `json:"node_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			restored = append(restored, req.NodeID)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]any{"node_id": req.NodeID, "schedulable": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(2))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
+					Enabled: true,
+					Policy:  v1alpha1.MigrateRegionPolicyScatter,
+				},
+			},
+		},
+	}
+	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
+		{NodeID: 1, ProcedureID: "p-1", Status: common.ProcedureStateDone},
+		{NodeID: 2, ProcedureID: "p-2", Status: common.ProcedureStateRunning},
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	recorder := &recordingStatusClient{Client: fakeClient}
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: recorder}}
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+		Namespace: cluster.Namespace,
+	}}
+
+	// Desired 2 (old 3): node 1 is now a survivor and must be restored; node 2
+	// is still draining.
+	migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("migrateScaleDownPodsWithMetaURL() error = %v, want nil", err)
+	}
+	if migrated {
+		t.Fatal("migrateScaleDownPodsWithMetaURL() migrated = true, want false while node 2 is running")
+	}
+
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(restored, []uint64{1}) {
+		t.Fatalf("restored schedulable nodes = %v, want [1]", restored)
+	}
+	if len(submitted) != 0 {
+		t.Fatalf("submitted drains = %v, want none (node 2 already has a running procedure)", submitted)
+	}
+
+	// The removal of node 1's Done marker must be persisted; otherwise a later
+	// scale-down reads the stale marker and skips draining the restored node.
+	persisted := recorder.lastMigratingUpdate()
+	want := []v1alpha1.DatanodeMigrateStatus{{NodeID: 2, ProcedureID: "p-2", Status: common.ProcedureStateRunning}}
+	if !reflect.DeepEqual(persisted, want) {
+		t.Fatalf("persisted migrating status = %#v, want %#v (node 1 marker removed)", persisted, want)
+	}
+}
+
+func TestScaleDownPodsRetainsRetainedMarkerWhenSchedulingRestoreFails(t *testing.T) {
+	var (
+		mu         sync.Mutex
+		submitted  []uint64
+		markCalls  []uint64
+		markFailed = true
+	)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case testDrainEndpoint:
+			var req struct {
+				NodeID uint64 `json:"node_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			submitted = append(submitted, req.NodeID)
+			mu.Unlock()
+			_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": fmt.Sprintf("p-%d", req.NodeID)})
+		case testStatusEndpoint:
+			procID := r.URL.Query().Get("procedure_id")
+			switch procID {
+			case "p-1":
+				w.WriteHeader(http.StatusBadRequest)
+				_ = json.NewEncoder(w).Encode(map[string]any{"code": 1004, "error": "Procedure not found: p-1"})
+			case "p-2":
+				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": common.ProcedureStateRunning})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		case "/admin/datanode/mark-schedulable":
+			var req struct {
+				NodeID uint64 `json:"node_id"`
+			}
+			if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				return
+			}
+			mu.Lock()
+			markCalls = append(markCalls, req.NodeID)
+			fail := markFailed
+			mu.Unlock()
+			if fail {
+				w.WriteHeader(http.StatusTooManyRequests)
+				_ = json.NewEncoder(w).Encode(map[string]any{"error": "too many requests"})
+				return
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"node_id": req.NodeID, "schedulable": true})
+		default:
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	defer srv.Close()
+
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "c", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Datanode: &v1alpha1.DatanodeSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{Replicas: ptr.To(int32(2))},
+				MigrateRegionBeforeTermination: &v1alpha1.MigrateRegionBeforeTerminationSpec{
+					Enabled: true,
+					Policy:  v1alpha1.MigrateRegionPolicyScatter,
+				},
+			},
+		},
+	}
+	cluster.Status.Datanode.Migrating = []v1alpha1.DatanodeMigrateStatus{
+		{NodeID: 1, ProcedureID: "p-1", Status: common.ProcedureStateRunning},
+	}
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster).Build()
+	recorder := &recordingStatusClient{Client: fakeClient}
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: recorder}}
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+		Namespace: cluster.Namespace,
+	}}
+
+	// Procedure p-1 is gone and mark-schedulable fails with 429. The marker
+	// must be retained so the next reconcile retries scheduling restoration.
+	_, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+	if err == nil {
+		t.Fatal("first call error = nil, want scheduling restore error")
+	}
+	if proc, ok := d.getMigrateTracker(cluster).get(1); !ok || proc.status != common.ProcedureStateDone {
+		t.Fatalf("tracker entry for node 1 = %#v (ok=%v), want retained Done marker", proc, ok)
+	}
+	mu.Lock()
+	if len(submitted) != 0 {
+		mu.Unlock()
+		t.Fatalf("submitted drains = %v, want none before node 1 is restored", submitted)
+	}
+	if !reflect.DeepEqual(markCalls, []uint64{1}) {
+		mu.Unlock()
+		t.Fatalf("mark-schedulable calls = %v, want [1]", markCalls)
+	}
+	markFailed = false
+	mu.Unlock()
+
+	// Clear the retry backoff and reconcile again: restoring scheduling must be
+	// retried before node 2 is drained.
+	cluster.Status.Datanode.MigrateRetryAt = nil
+	cluster.Status.Datanode.MigrateFailures = 0
+
+	migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+	if err != nil {
+		t.Fatalf("second call error = %v, want nil", err)
+	}
+	if migrated {
+		t.Fatal("second call migrated = true, want false while node 2 is running")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if !reflect.DeepEqual(markCalls, []uint64{1, 1}) {
+		t.Fatalf("mark-schedulable calls = %v, want [1 1]", markCalls)
+	}
+	if !reflect.DeepEqual(submitted, []uint64{2}) {
+		t.Fatalf("submitted drains = %v, want [2] after restoring node 1", submitted)
+	}
+	if _, ok := d.getMigrateTracker(cluster).get(1); ok {
+		t.Fatal("node 1 marker still present after successful scheduling restore")
+	}
+}
+
 func TestMigrateTrackerSnapshotSortedAndEmptyAfterReset(t *testing.T) {
 	tracker := &migrateTracker{proc: map[uint64]migrateProc{}}
 	tracker.reset([]v1alpha1.DatanodeMigrateStatus{
@@ -1918,6 +2150,46 @@ func (statusNoopWriter) Patch(_ context.Context, _ client.Object, _ client.Patch
 }
 
 func (statusNoopWriter) Apply(_ context.Context, _ runtime.ApplyConfiguration, _ ...client.SubResourceApplyOption) error {
+	return nil
+}
+
+// recordingStatusClient records Status().Update payloads instead of applying
+// them, so tests can assert that marker removals are persisted even though the
+// fake client cannot validate the uint64 node IDs in DatanodeMigrateStatus.
+type recordingStatusClient struct {
+	client.Client
+	mu               sync.Mutex
+	migratingUpdates [][]v1alpha1.DatanodeMigrateStatus
+}
+
+func (c *recordingStatusClient) Status() client.StatusWriter {
+	return &recordingStatusWriter{client: c}
+}
+
+func (c *recordingStatusClient) lastMigratingUpdate() []v1alpha1.DatanodeMigrateStatus {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if len(c.migratingUpdates) == 0 {
+		return nil
+	}
+	last := c.migratingUpdates[len(c.migratingUpdates)-1]
+	return append([]v1alpha1.DatanodeMigrateStatus(nil), last...)
+}
+
+type recordingStatusWriter struct {
+	statusNoopWriter
+	client *recordingStatusClient
+}
+
+func (w *recordingStatusWriter) Update(_ context.Context, obj client.Object, _ ...client.SubResourceUpdateOption) error {
+	cluster, ok := obj.(*v1alpha1.GreptimeDBCluster)
+	if !ok {
+		return nil
+	}
+	updates := append([]v1alpha1.DatanodeMigrateStatus(nil), cluster.Status.Datanode.Migrating...)
+	w.client.mu.Lock()
+	w.client.migratingUpdates = append(w.client.migratingUpdates, updates)
+	w.client.mu.Unlock()
 	return nil
 }
 
