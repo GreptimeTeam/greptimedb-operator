@@ -285,6 +285,166 @@ func TestScaleDownPodsSerializesMultiNodeDrains(t *testing.T) {
 	}
 }
 
+func TestScaleDownPodsHandlesDesiredReplicaChangeMidDrain(t *testing.T) {
+	type mockState struct {
+		mu          sync.Mutex
+		submitted   []uint64
+		schedulable []uint64
+		procStatus  map[string]string
+	}
+	newMock := func(t *testing.T) (*mockState, *httptest.Server) {
+		t.Helper()
+		state := &mockState{procStatus: map[string]string{}}
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case testDrainEndpoint:
+				var req struct {
+					NodeID       uint64  `json:"node_id"`
+					TargetNodeID *uint64 `json:"target_node_id"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				if req.TargetNodeID != nil {
+					t.Errorf("drain for node %d pinned target %d, want unpinned", req.NodeID, *req.TargetNodeID)
+				}
+				procID := fmt.Sprintf("p-%d", req.NodeID)
+				state.mu.Lock()
+				state.submitted = append(state.submitted, req.NodeID)
+				state.procStatus[procID] = common.ProcedureStateRunning
+				state.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID})
+			case testStatusEndpoint:
+				procID := r.URL.Query().Get("procedure_id")
+				state.mu.Lock()
+				status := state.procStatus[procID]
+				state.mu.Unlock()
+				if status == "" {
+					w.WriteHeader(http.StatusNotFound)
+					return
+				}
+				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": status})
+			case "/admin/datanode/mark-schedulable":
+				var req struct {
+					NodeID uint64 `json:"node_id"`
+				}
+				if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+					w.WriteHeader(http.StatusBadRequest)
+					return
+				}
+				state.mu.Lock()
+				state.schedulable = append(state.schedulable, req.NodeID)
+				state.mu.Unlock()
+				_ = json.NewEncoder(w).Encode(map[string]any{"node_id": req.NodeID, "schedulable": true})
+			default:
+				w.WriteHeader(http.StatusNotFound)
+			}
+		}))
+		return state, srv
+	}
+
+	t.Run("target decreases while a higher-ordinal drain is running", func(t *testing.T) {
+		state, srv := newMock(t)
+		defer srv.Close()
+
+		d, cluster := newScaleDownTestDeployer(t, 1)
+		sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+			Namespace: cluster.Namespace,
+		}}
+
+		// Start 3 -> 2: node 2 is draining.
+		migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+		if err != nil || migrated {
+			t.Fatalf("first call = (%v, %v), want (false, nil)", migrated, err)
+		}
+		// Now ask for 3 -> 1 while node 2 is still running. Node 1 is a newly
+		// departing node, but it must not be submitted concurrently with node 2.
+		migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+		if err != nil || migrated {
+			t.Fatalf("second call = (%v, %v), want (false, nil)", migrated, err)
+		}
+		state.mu.Lock()
+		if !reflect.DeepEqual(state.submitted, []uint64{2}) {
+			state.mu.Unlock()
+			t.Fatalf("submitted while node 2 is running = %v, want [2]", state.submitted)
+		}
+		state.procStatus["p-2"] = common.ProcedureStateDone
+		state.mu.Unlock()
+
+		// Once node 2 is done, node 1 can be submitted.
+		migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+		if err != nil || migrated {
+			t.Fatalf("third call = (%v, %v), want (false, nil)", migrated, err)
+		}
+		state.mu.Lock()
+		if !reflect.DeepEqual(state.submitted, []uint64{2, 1}) {
+			state.mu.Unlock()
+			t.Fatalf("submitted after node 2 done = %v, want [2 1]", state.submitted)
+		}
+		state.procStatus["p-1"] = common.ProcedureStateDone
+		state.mu.Unlock()
+
+		migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+		if err != nil || !migrated {
+			t.Fatalf("fourth call = (%v, %v), want (true, nil)", migrated, err)
+		}
+	})
+
+	t.Run("target increases and a draining node becomes a survivor", func(t *testing.T) {
+		state, srv := newMock(t)
+		defer srv.Close()
+
+		d, cluster := newScaleDownTestDeployer(t, 2)
+		sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+			Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+			Namespace: cluster.Namespace,
+		}}
+
+		// Start 3 -> 1: node 1 is draining.
+		migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL)
+		if err != nil || migrated {
+			t.Fatalf("first call = (%v, %v), want (false, nil)", migrated, err)
+		}
+		// Change target to 3 -> 2 while node 1 is still running. Node 1 will now
+		// survive, so node 2 must wait for node 1 to finish and node 1 must be
+		// restored to schedulable once its drain settles.
+		migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+		if err != nil || migrated {
+			t.Fatalf("second call = (%v, %v), want (false, nil)", migrated, err)
+		}
+		state.mu.Lock()
+		if !reflect.DeepEqual(state.submitted, []uint64{1}) {
+			state.mu.Unlock()
+			t.Fatalf("submitted while node 1 is running = %v, want [1]", state.submitted)
+		}
+		state.procStatus["p-1"] = common.ProcedureStateDone
+		state.mu.Unlock()
+
+		migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+		if err != nil || migrated {
+			t.Fatalf("third call = (%v, %v), want (false, nil)", migrated, err)
+		}
+		state.mu.Lock()
+		if !reflect.DeepEqual(state.schedulable, []uint64{1}) {
+			state.mu.Unlock()
+			t.Fatalf("restored schedulable nodes = %v, want [1]", state.schedulable)
+		}
+		if !reflect.DeepEqual(state.submitted, []uint64{1, 2}) {
+			state.mu.Unlock()
+			t.Fatalf("submitted after node 1 done = %v, want [1 2]", state.submitted)
+		}
+		state.procStatus["p-2"] = common.ProcedureStateDone
+		state.mu.Unlock()
+
+		migrated, err = d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL)
+		if err != nil || !migrated {
+			t.Fatalf("fourth call = (%v, %v), want (true, nil)", migrated, err)
+		}
+	})
+}
+
 func TestMigrateTrackerSnapshotSortedAndEmptyAfterReset(t *testing.T) {
 	tracker := &migrateTracker{proc: map[uint64]migrateProc{}}
 	tracker.reset([]v1alpha1.DatanodeMigrateStatus{
