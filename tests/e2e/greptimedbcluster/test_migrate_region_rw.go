@@ -51,29 +51,72 @@ func newHTTPSQLClient(httpBaseURL string) *httpSQLClient {
 	}
 }
 
+const (
+	// greptimeRetryHintHeader is set by the GreptimeDB HTTP server on errors
+	// that can be retried, e.g. when a region migration changed the table route
+	// between planning and execution.
+	greptimeRetryHintHeader = "x-greptime-err-retry-hint"
+
+	// maxSQLRequestAttempts bounds retries of a single SQL request. A sustained
+	// outage exhausts the attempts and is still reported as a workload failure.
+	maxSQLRequestAttempts = 6
+)
+
+func isRetryableRetryHint(hint string) bool {
+	// See common_error::ext::RetryHint in GreptimeDB.
+	return hint == "retryable" || hint == "retry_after_route_refresh"
+}
+
 func (c *httpSQLClient) exec(ctx context.Context, sql string) error {
+	var lastErr error
+	for attempt := 1; attempt <= maxSQLRequestAttempts; attempt++ {
+		retryable, err := c.execOnce(ctx, sql)
+		if err == nil {
+			return nil
+		}
+		lastErr = err
+		if !retryable || attempt == maxSQLRequestAttempts {
+			return err
+		}
+
+		// During online region migration the server can report a retryable error
+		// while the frontend refreshes its table route cache. Honor the server's
+		// retry hint with a short backoff; only a successful response counts.
+		timer := time.NewTimer(time.Duration(attempt) * 100 * time.Millisecond)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return ctx.Err()
+		case <-timer.C:
+		}
+	}
+	return lastErr
+}
+
+func (c *httpSQLClient) execOnce(ctx context.Context, sql string) (bool, error) {
 	form := url.Values{}
 	form.Set("sql", sql)
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.sqlURL, strings.NewReader(form.Encode()))
 	if err != nil {
-		return err
+		return false, err
 	}
 	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	resp, err := c.httpClient.Do(req)
 	if err != nil {
-		return err
+		return false, err
 	}
 	defer resp.Body.Close()
 	body, err := io.ReadAll(resp.Body)
 	if err != nil {
 		// An HTTP 200 whose body is truncated before Content-Length is read is
 		// still an interruption; propagate it instead of counting success.
-		return fmt.Errorf("read response: %w", err)
+		return false, fmt.Errorf("read response: %w", err)
 	}
 	if resp.StatusCode != http.StatusOK {
-		return fmt.Errorf("status %d: %s", resp.StatusCode, truncateString(string(body), 200))
+		return isRetryableRetryHint(resp.Header.Get(greptimeRetryHintHeader)),
+			fmt.Errorf("status %d (retry hint %q): %s", resp.StatusCode, resp.Header.Get(greptimeRetryHintHeader), truncateString(string(body), 200))
 	}
-	return nil
+	return false, nil
 }
 
 type rwLoadCounters struct {
@@ -81,9 +124,6 @@ type rwLoadCounters struct {
 	writeFail atomic.Int64
 	readOK    atomic.Int64
 	readFail  atomic.Int64
-
-	maxConsecutiveWriteFail atomic.Int64
-	maxConsecutiveReadFail  atomic.Int64
 
 	mu           sync.Mutex
 	errorSamples []string
@@ -108,15 +148,6 @@ func (c *rwLoadCounters) errorSummary() string {
 	return strings.Join(c.errorSamples, "; ")
 }
 
-func updateMax(target *atomic.Int64, value int64) {
-	for {
-		current := target.Load()
-		if value <= current || target.CompareAndSwap(current, value) {
-			return
-		}
-	}
-}
-
 // startRWLoad starts a continuous read/write workload against the frontend HTTP
 // SQL endpoint. Writes are distributed across the 120 key ranges of the
 // many_regions table so the workload exercises the migrating partitions, and
@@ -136,10 +167,7 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		var (
-			seq         int64
-			consecutive int64
-		)
+		var seq int64
 		ticker := time.NewTicker(writeInterval)
 		defer ticker.Stop()
 		for {
@@ -153,12 +181,9 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 				a := partition*1000 + residue
 				if err := client.exec(ctx, fmt.Sprintf("INSERT INTO many_regions VALUES (%d, 'w', NOW())", a)); err != nil {
 					counters.writeFail.Add(1)
-					consecutive++
-					updateMax(&counters.maxConsecutiveWriteFail, consecutive)
 					counters.recordError("write", err)
 				} else {
 					counters.writeOK.Add(1)
-					consecutive = 0
 				}
 			}
 		}
@@ -168,7 +193,6 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		var consecutive int64
 		ticker := time.NewTicker(readInterval)
 		defer ticker.Stop()
 		for {
@@ -178,12 +202,9 @@ func startRWLoad(ctx context.Context, client *httpSQLClient, writeInterval, read
 			case <-ticker.C:
 				if err := client.exec(ctx, "SELECT count(*) FROM many_regions"); err != nil {
 					counters.readFail.Add(1)
-					consecutive++
-					updateMax(&counters.maxConsecutiveReadFail, consecutive)
 					counters.recordError("read", err)
 				} else {
 					counters.readOK.Add(1)
-					consecutive = 0
 				}
 			}
 		}
@@ -305,36 +326,10 @@ func TestMigrateRegionReadWrite(ctx context.Context, h *helper.Helper) {
 	stopRW()
 
 	By("Assert the read/write workload was not interrupted")
-	const (
-		// During online region migration the frontend can briefly route a query
-		// with a stale table route until the cache invalidation arrives, so allow
-		// a small number of transient errors. A real outage (e.g. a datanode
-		// restarting without draining) produces a sustained burst and fails the
-		// failure-rate or consecutive-failure checks below.
-		maxTransientFailureRatio    = 0.05
-		maxConsecutiveWriteFailures = 10 // 2s at the 200ms write interval
-		maxConsecutiveReadFailures  = 3  // 3s at the 1s read interval
-	)
-
-	writeTotal := counters.writeOK.Load() + counters.writeFail.Load()
-	readTotal := counters.readOK.Load() + counters.readFail.Load()
-	Expect(writeTotal).To(BeNumerically(">", 0), "at least one write should have been attempted")
-	Expect(readTotal).To(BeNumerically(">", 0), "at least one read should have been attempted")
+	Expect(counters.writeFail.Load()).To(BeZero(), "writes should not fail during the rolling upgrade; errors: %s", counters.errorSummary())
+	Expect(counters.readFail.Load()).To(BeZero(), "reads should not fail during the rolling upgrade; errors: %s", counters.errorSummary())
 	Expect(counters.writeOK.Load()).To(BeNumerically(">", 0), "some writes should have succeeded")
 	Expect(counters.readOK.Load()).To(BeNumerically(">", 0), "some reads should have succeeded")
-
-	Expect(float64(counters.writeFail.Load())/float64(writeTotal)).To(BeNumerically("<=", maxTransientFailureRatio),
-		"writes failed too often during the rolling upgrade: %d/%d failed; errors: %s",
-		counters.writeFail.Load(), writeTotal, counters.errorSummary())
-	Expect(float64(counters.readFail.Load())/float64(readTotal)).To(BeNumerically("<=", maxTransientFailureRatio),
-		"reads failed too often during the rolling upgrade: %d/%d failed; errors: %s",
-		counters.readFail.Load(), readTotal, counters.errorSummary())
-	Expect(counters.maxConsecutiveWriteFail.Load()).To(BeNumerically("<=", int64(maxConsecutiveWriteFailures)),
-		"writes were interrupted for a sustained period: %d consecutive failures; errors: %s",
-		counters.maxConsecutiveWriteFail.Load(), counters.errorSummary())
-	Expect(counters.maxConsecutiveReadFail.Load()).To(BeNumerically("<=", int64(maxConsecutiveReadFailures)),
-		"reads were interrupted for a sustained period: %d consecutive failures; errors: %s",
-		counters.maxConsecutiveReadFail.Load(), counters.errorSummary())
 
 	By("Verify the 120-partition data survives")
 	postgresAddr, err := h.PortForward(ctx, testCluster.Namespace, frontendName, int(testCluster.Spec.PostgreSQLPort))
