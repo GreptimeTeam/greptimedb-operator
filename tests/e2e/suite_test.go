@@ -15,6 +15,7 @@
 package e2e
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
@@ -69,4 +70,14 @@ var _ = BeforeSuite(func() {
 	h = helper.New(client)
 })
 
-var _ = AfterSuite(func() {})
+var _ = SynchronizedAfterSuite(func() {
+	// Runs on every parallel node after that node finishes its specs. Nothing
+	// per-node needs to be torn down here.
+}, func() {
+	// Runs once on the server after all nodes have finished their specs. Wipe the
+	// shared etcd so a repeated run against a reused kind cluster does not pick up
+	// stale metadata.
+	By("Cleaning up etcd data after the e2e suite")
+	err := h.CleanEtcdData(context.Background())
+	Expect(err).NotTo(HaveOccurred(), "failed to clean etcd data")
+})
