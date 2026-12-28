@@ -48,17 +48,15 @@ const (
 
 	// DefaultTimeout is the default timeout for the e2e tests.
 	DefaultTimeout = 2 * time.Minute
-
-	// DefaultEtcdNamespace is the default namespace for the etcd cluster.
-	DefaultEtcdNamespace = "etcd-cluster"
-
-	// DefaultEtcdPodName is the default pod name for the etcd cluster.
-	DefaultEtcdPodName = "etcd-0"
 )
 
 // Helper is a helper utility for e2e tests.
 type Helper struct {
 	client.Client
+
+	// portForwardCmds tracks the port-forward processes started by this helper so
+	// they can be torn down without affecting parallel test nodes.
+	portForwardCmds []*exec.Cmd
 }
 
 // New creates a new Helper instance.
@@ -162,21 +160,6 @@ func (h *Helper) GetPhase(ctx context.Context, namespace, name string, object cl
 // GetPVCs returns the PVC list of the given component.
 func (h *Helper) GetPVCs(ctx context.Context, namespace, resourceName string, fsType common.FileStorageType) ([]corev1.PersistentVolumeClaim, error) {
 	return common.GetPVCs(ctx, h.Client, namespace, resourceName, fsType)
-}
-
-// CleanEtcdData cleans up all data in etcd by executing the etcdctl command in the given pod.
-func (h *Helper) CleanEtcdData(ctx context.Context) error {
-	var (
-		cli  = "kubectl"
-		args = []string{"exec", "-n", DefaultEtcdNamespace, DefaultEtcdPodName, "--", "etcdctl", "del", "--prefix", ""}
-	)
-
-	cmd := exec.CommandContext(ctx, cli, args...)
-	if err := cmd.Run(); err != nil {
-		return err
-	}
-
-	return nil
 }
 
 // ListS3Objects lists the object keys under the given bucket/prefix in the
@@ -335,29 +318,36 @@ func (h *Helper) PortForward(ctx context.Context, namespace, svc string, srcPort
 		return "", err
 	}
 
-	// Start the port forwarding in a goroutine.
-	go func() {
-		var (
-			cli  = "kubectl"
-			args = []string{"port-forward", "-n", namespace, fmt.Sprintf("svc/%s", svc), fmt.Sprintf("%d:%d", randomPort, srcPort)}
-		)
+	var (
+		cli  = "kubectl"
+		args = []string{"port-forward", "-n", namespace, fmt.Sprintf("svc/%s", svc), fmt.Sprintf("%d:%d", randomPort, srcPort)}
+	)
 
-		fmt.Printf("Use kubectl to port forwarding %s/%s:%d to %d\n", namespace, svc, srcPort, randomPort)
-		cmd := exec.CommandContext(ctx, cli, args...)
-		if err := cmd.Run(); err != nil {
-			return
-		}
+	fmt.Printf("Use kubectl to port forwarding %s/%s:%d to %d\n", namespace, svc, srcPort, randomPort)
+	cmd := exec.CommandContext(ctx, cli, args...)
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	h.portForwardCmds = append(h.portForwardCmds, cmd)
+
+	// Reap the process in the background so it is not left as a zombie.
+	go func() {
+		_ = cmd.Wait()
 	}()
 
 	return fmt.Sprintf("localhost:%d", randomPort), nil
 }
 
-// KillPortForwardProcess kills the port forwarding process.
+// KillPortForwardProcess kills the port forwarding processes started by this
+// helper instance. It only kills its own processes so parallel test nodes do not
+// interfere with each other.
 func (h *Helper) KillPortForwardProcess() {
-	cmd := exec.Command("pkill", "-f", "kubectl port-forward")
-	if err := cmd.Run(); err != nil {
-		panic(err)
+	for _, cmd := range h.portForwardCmds {
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 	}
+	h.portForwardCmds = nil
 }
 
 // TimestampInMillisecond returns the current timestamp in milliseconds.

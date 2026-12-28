@@ -18,7 +18,6 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 
 	"github.com/GreptimeTeam/greptimedb-operator/tests/e2e/greptimedbcluster"
 )
@@ -27,11 +26,6 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 	var (
 		ctx = context.Background()
 	)
-
-	AfterEach(func() {
-		err := h.CleanEtcdData(ctx)
-		Expect(err).NotTo(HaveOccurred(), "failed to clean etcd data")
-	})
 
 	It("Test a basic cluster", func() {
 		greptimedbcluster.TestBasicCluster(ctx, h)
