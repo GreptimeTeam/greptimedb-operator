@@ -38,7 +38,7 @@ import (
 func TestMigrateRegionScaleDownDuringRoll(ctx context.Context, h *helper.Helper) {
 	const (
 		testSQLFile = "./testdata/sql/cluster/migrate.sql"
-		crFile      = "./testdata/resources/cluster/migrate-scale-down-during-roll/cluster.yaml"
+		crFile      = "./testdata/resources/cluster/migrate-scale-during-roll/cluster.yaml"
 	)
 
 	By("greptimecluster migrate scale-down during rolling upgrade test")

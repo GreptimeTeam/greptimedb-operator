@@ -215,6 +215,14 @@ func TestMigrateRegionReadWrite(ctx context.Context, h *helper.Helper) {
 	err = h.Update(ctx, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to update cluster")
 
+	By("Wait for the rolling upgrade to start")
+	Eventually(func() bool {
+		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
+			return false
+		}
+		return testCluster.Status.Datanode.MigrateRegion != nil
+	}, 2*time.Minute, time.Second).Should(BeTrue())
+
 	By("Wait for the rolling upgrade to complete")
 	Eventually(func() error {
 		if err := h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster); err != nil {
