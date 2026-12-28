@@ -349,6 +349,13 @@ type migrateProc struct {
 	status      string
 }
 
+// migrateStatusRestorePending marks a retained datanode whose drain procedure
+// has settled (or disappeared) and whose scheduling fence still needs to be
+// removed. It is distinct from ProcedureStateDone: successful migration has not
+// been established for a disappeared/failed procedure, so if the node becomes a
+// departing node again it must be drained fresh rather than trusted as Done.
+const migrateStatusRestorePending = "RestorePending"
+
 // migrateUnsupportedTTL is how long a cluster is remembered as not supporting the
 // migrate API before the operator re-probes it.
 const migrateUnsupportedTTL = 30 * time.Minute
@@ -687,11 +694,20 @@ func (d *DatanodeDeployer) migrateScaleDownPodsWithMetaURL(ctx context.Context, 
 			}
 			return false, nil
 		}
-		if err := d.markDatanodeSchedulableWithMetaURL(ctx, cluster, metaURL, nodeID); err != nil {
-			if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
-				klog.Errorf("Failed to update migrate status after restoring retained datanode %d: %s", nodeID, perr)
-			}
+		if err := d.restoreSchedulingForRetainedNode(ctx, cluster, metaURL, tracker, nodeID); err != nil {
 			return false, err
+		}
+	}
+
+	// A node whose scheduling restoration was pending can become a departing
+	// node again if the desired replica count changes back. Do not trust the
+	// pending marker as a completed drain: drop it and schedule a fresh drain.
+	for _, st := range tracker.snapshot() {
+		if st.Status != migrateStatusRestorePending {
+			continue
+		}
+		if _, ok := departing[st.NodeID]; ok {
+			d.clearMigrateMarker(cluster, st.NodeID)
 		}
 	}
 
@@ -702,7 +718,7 @@ func (d *DatanodeDeployer) migrateScaleDownPodsWithMetaURL(ctx context.Context, 
 	// would run two drains concurrently.
 	for _, st := range tracker.snapshot() {
 		nodeID := st.NodeID
-		if _, ok := departing[nodeID]; !ok || st.Status == common.ProcedureStateDone {
+		if _, ok := departing[nodeID]; !ok || st.Status == common.ProcedureStateDone || st.Status == migrateStatusRestorePending {
 			continue
 		}
 		migrated, err := d.migrateNode(ctx, cluster, metaURL, tracker, nodeID, nil)
@@ -769,7 +785,7 @@ func (d *DatanodeDeployer) migrateScaleDownPodsWithMetaURL(ctx context.Context, 
 // no longer being removed.
 func (d *DatanodeDeployer) waitTrackedMigrate(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, tracker *migrateTracker, nodeID uint64) (bool, error) {
 	proc, ok := tracker.get(nodeID)
-	if !ok || proc.status == common.ProcedureStateDone {
+	if !ok || proc.status == common.ProcedureStateDone || proc.status == migrateStatusRestorePending {
 		return true, nil
 	}
 
@@ -777,9 +793,9 @@ func (d *DatanodeDeployer) waitTrackedMigrate(ctx context.Context, cluster *v1al
 	if err != nil {
 		if stderrors.Is(err, common.ErrDatanodeMigrateProcedureNotFound) {
 			// Nothing is left to poll, but keep the marker until scheduling is
-			// actually restored. Otherwise a failed mark-schedulable would lose
-			// the fact that this surviving node is still fenced.
-			proc.status = common.ProcedureStateDone
+			// actually restored. A missing procedure does not establish that the
+			// drain succeeded, so mark RestorePending instead of Done.
+			proc.status = migrateStatusRestorePending
 			tracker.put(nodeID, proc)
 			return true, nil
 		}
@@ -798,10 +814,34 @@ func (d *DatanodeDeployer) waitTrackedMigrate(ctx context.Context, cluster *v1al
 		return true, nil
 	case common.ProcedureStateFailed, common.ProcedureStatePoisoned:
 		klog.Warningf("Scale-down migrate procedure %s for datanode %d ended in state %s: %s; restoring scheduling for the surviving node", proc.procedureID, nodeID, status, procError)
+		proc.status = migrateStatusRestorePending
+		tracker.put(nodeID, proc)
 		return true, nil
 	default:
 		return false, nil
 	}
+}
+
+// restoreSchedulingForRetainedNode persists RestorePending before lifting the
+// fence, then removes the marker only after both scheduling restoration and the
+// marker-removal status write succeed. If any step fails, the persisted state
+// stays RestorePending so the next reconcile retries safely instead of leaving a
+// stale Done marker that could authorize an unmigrated scale-down.
+func (d *DatanodeDeployer) restoreSchedulingForRetainedNode(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, metaURL string, tracker *migrateTracker, nodeID uint64) error {
+	proc, ok := tracker.get(nodeID)
+	if !ok {
+		proc = migrateProc{}
+	}
+	proc.status = migrateStatusRestorePending
+	tracker.put(nodeID, proc)
+	if err := d.persistMigrateStatus(ctx, cluster, tracker); err != nil {
+		return err
+	}
+	if err := d.markDatanodeSchedulableWithMetaURL(ctx, cluster, metaURL, nodeID); err != nil {
+		return err
+	}
+	d.clearMigrateMarker(cluster, nodeID)
+	return d.persistMigrateStatus(ctx, cluster, tracker)
 }
 
 // settleLiveScaleDownMigrates waits for any in-flight scale-down drains on live
@@ -844,10 +884,7 @@ func (d *DatanodeDeployer) settleLiveScaleDownMigrates(ctx context.Context, clus
 			}
 			return false, nil
 		}
-		if err := d.markDatanodeSchedulableWithMetaURL(ctx, cluster, metaURL, st.NodeID); err != nil {
-			if perr := d.persistMigrateStatus(ctx, cluster, tracker); perr != nil {
-				klog.Errorf("Failed to update migrate status after restoring datanode %d: %s", st.NodeID, perr)
-			}
+		if err := d.restoreSchedulingForRetainedNode(ctx, cluster, metaURL, tracker, st.NodeID); err != nil {
 			return false, err
 		}
 	}
@@ -867,6 +904,13 @@ func (d *DatanodeDeployer) migrateNode(ctx context.Context, cluster *v1alpha1.Gr
 	}
 
 	proc, ok := tracker.get(nodeID)
+	if ok && proc.status == migrateStatusRestorePending {
+		// Scheduling restoration was pending; a new drain for this node must
+		// start a fresh procedure instead of polling the old one.
+		tracker.delete(nodeID)
+		ok = false
+		proc = migrateProc{}
+	}
 	if ok && proc.status == common.ProcedureStateDone {
 		// The node was migrated in a previous reconcile. The completed migrate is
 		// kept in the tracker so a multi-node scale-down does not resubmit a
