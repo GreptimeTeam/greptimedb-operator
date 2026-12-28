@@ -64,8 +64,8 @@ DEFAULT_TIMEOUT=300s
 
 # We always use the latest released greptimedb image for testing.
 # GREPTIMEDB_IMAGE=greptime/greptimedb:latest
-# The greptimedb dev image that supports datanode migrating (>= v1.4.0).
-GREPTIMEDB_IMAGE=greptime/greptimedb-dev:dev-20261222-1797954564-76963b55
+# The greptimedb image that supports datanode migrating (>= v1.4.0).
+GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-beta.3
 
 # We always use the latest released vector image for testing.
 VECTOR_IMAGE=timberio/vector:0.49.0-debian
