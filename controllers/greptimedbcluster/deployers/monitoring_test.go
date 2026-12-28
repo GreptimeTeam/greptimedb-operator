@@ -1,11 +1,16 @@
 package deployers
 
 import (
+	"io"
+	"net/http"
+	"path"
+	"strings"
 	"testing"
 
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 	"github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/common"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
 )
 
@@ -74,4 +79,116 @@ func TestMonitoringBuilderStandaloneImage(t *testing.T) {
 			t.Fatalf("standalone image = %q, want %q", got, "greptime/monitoring:v1")
 		}
 	})
+}
+
+type roundTripperFunc func(*http.Request) (*http.Response, error)
+
+func (f roundTripperFunc) RoundTrip(req *http.Request) (*http.Response, error) {
+	return f(req)
+}
+
+// createTestPipelines creates all the pipelines of the cluster and returns the uploaded content by pipeline name.
+func createTestPipelines(t *testing.T, cluster *v1alpha1.GreptimeDBCluster) map[string]string {
+	t.Helper()
+
+	uploaded := make(map[string]string)
+	transport := http.DefaultTransport
+	t.Cleanup(func() { http.DefaultTransport = transport })
+	http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+		file, _, err := req.FormFile("file")
+		if err != nil {
+			return nil, err
+		}
+		defer file.Close()
+
+		data, err := io.ReadAll(file)
+		if err != nil {
+			return nil, err
+		}
+		uploaded[path.Base(req.URL.Path)] = string(data)
+
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+	})
+
+	d := &MonitoringDeployer{}
+	pipelines, err := d.pipelines(cluster)
+	if err != nil {
+		t.Fatalf("pipelines() error = %v", err)
+	}
+	for _, p := range pipelines {
+		if err := d.createPipeline(cluster, p.data, p.name); err != nil {
+			t.Fatalf("createPipeline(%q) error = %v", p.name, err)
+		}
+	}
+
+	return uploaded
+}
+
+func TestMonitoringPipelines(t *testing.T) {
+	const customPipeline = "transform:\n  - field: custom\n    type: string\n"
+
+	d := &MonitoringDeployer{}
+	defaultLogs, err := d.defaultLogsPipeline()
+	if err != nil {
+		t.Fatalf("defaultLogsPipeline() error = %v", err)
+	}
+	defaultAuditLogs, err := d.defaultAuditLogsPipeline()
+	if err != nil {
+		t.Fatalf("defaultAuditLogsPipeline() error = %v", err)
+	}
+
+	tests := []struct {
+		name           string
+		logsCollection *v1alpha1.LogsCollectionSpec
+		auditLog       bool
+		wantLogs       string
+		wantAuditLogs  string
+	}{
+		{
+			name:     "default logs pipeline",
+			wantLogs: defaultLogs,
+		},
+		{
+			name:           "empty custom pipeline falls back to the default",
+			logsCollection: &v1alpha1.LogsCollectionSpec{Pipeline: &v1alpha1.LogPipeline{}},
+			auditLog:       true,
+			wantLogs:       defaultLogs,
+			wantAuditLogs:  defaultAuditLogs,
+		},
+		{
+			name:           "custom logs pipeline",
+			logsCollection: &v1alpha1.LogsCollectionSpec{Pipeline: &v1alpha1.LogPipeline{Data: customPipeline}},
+			wantLogs:       customPipeline,
+		},
+		{
+			name:           "custom logs pipeline does not replace the audit logs pipeline",
+			logsCollection: &v1alpha1.LogsCollectionSpec{Pipeline: &v1alpha1.LogPipeline{Data: customPipeline}},
+			auditLog:       true,
+			wantLogs:       customPipeline,
+			wantAuditLogs:  defaultAuditLogs,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			cluster := newTestMonitoringBuilder("", "").Cluster
+			cluster.Spec.Monitoring.LogsCollection = tt.logsCollection
+			cluster.Spec.Frontend = &v1alpha1.FrontendSpec{AuditLog: &v1alpha1.AuditLogSpec{Enabled: tt.auditLog}}
+
+			want := map[string]string{common.LogsPipelineName(cluster.Namespace, cluster.Name): tt.wantLogs}
+			if tt.auditLog {
+				want[common.AuditLogsPipelineName(cluster.Namespace, cluster.Name)] = tt.wantAuditLogs
+			}
+
+			got := createTestPipelines(t, cluster)
+			if len(got) != len(want) {
+				t.Fatalf("created %d pipelines, want %d", len(got), len(want))
+			}
+			for name, data := range want {
+				if got[name] != data {
+					t.Errorf("pipeline %q = %q, want %q", name, got[name], data)
+				}
+			}
+		})
+	}
 }

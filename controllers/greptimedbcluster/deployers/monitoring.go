@@ -141,11 +141,6 @@ func (d *MonitoringDeployer) createPipeline(cluster *v1alpha1.GreptimeDBCluster,
 		return err
 	}
 
-	// If the pipeline is specified in the CR, use that instead.
-	if p := cluster.GetMonitoring().GetLogsCollection().GetPipeline().GetData(); p != "" {
-		pipeline = p
-	}
-
 	_, err = io.Copy(fw, strings.NewReader(pipeline))
 	if err != nil {
 		return err
@@ -201,6 +196,11 @@ func (d *MonitoringDeployer) pipelines(cluster *v1alpha1.GreptimeDBCluster) ([]*
 	logsPipeline, err := d.defaultLogsPipeline()
 	if err != nil {
 		return nil, err
+	}
+
+	// If the logs pipeline is specified in the CR, use that instead.
+	if p := cluster.GetMonitoring().GetLogsCollection().GetPipeline().GetData(); p != "" {
+		logsPipeline = p
 	}
 
 	pipelines := []*pipeline{
