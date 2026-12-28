@@ -58,7 +58,7 @@ func TestClusterWithEnableIPv6(ctx context.Context, h *helper.Helper) {
 		}
 
 		return nil
-	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
+	}, helper.ClusterReadyTimeout, time.Second).ShouldNot(HaveOccurred())
 
 	err = h.Get(ctx, client.ObjectKey{Name: testCluster.Name, Namespace: testCluster.Namespace}, testCluster)
 	Expect(err).NotTo(HaveOccurred(), "failed to get cluster")

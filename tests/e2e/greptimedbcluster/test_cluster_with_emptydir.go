@@ -58,7 +58,7 @@ func TestClusterWithEmptyDir(ctx context.Context, h *helper.Helper) {
 		}
 
 		return nil
-	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
+	}, helper.ClusterReadyTimeout, time.Second).ShouldNot(HaveOccurred())
 
 	By("No PVC should be created")
 	datanodePVCs, err := h.GetPVCs(ctx, testCluster.Namespace, common.ResourceName(testCluster.Name, greptimev1alpha1.DatanodeRoleKind), common.FileStorageTypeDatanode)

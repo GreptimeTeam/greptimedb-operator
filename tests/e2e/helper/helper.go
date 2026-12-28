@@ -49,6 +49,11 @@ const (
 	// DefaultTimeout is the default timeout for the e2e tests.
 	DefaultTimeout = 2 * time.Minute
 
+	// ClusterReadyTimeout is the timeout to wait for a cluster to reach the
+	// Running phase. Parallel test clusters pull images and provision volumes at
+	// the same time, so the 2 minute default is too tight for the larger clusters.
+	ClusterReadyTimeout = 5 * time.Minute
+
 	// DefaultEtcdNamespace is the default namespace for the etcd cluster.
 	DefaultEtcdNamespace = "etcd-cluster"
 
