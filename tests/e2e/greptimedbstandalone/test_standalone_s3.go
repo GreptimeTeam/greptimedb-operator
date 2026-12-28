@@ -68,7 +68,7 @@ func TestStandaloneS3(ctx context.Context, h *helper.Helper) {
 			return fmt.Errorf("standalone is not running")
 		}
 		return nil
-	}, helper.DefaultTimeout, time.Second).ShouldNot(HaveOccurred())
+	}, helper.ClusterReadyTimeout, time.Second).ShouldNot(HaveOccurred())
 
 	err = h.Get(ctx, client.ObjectKey{Name: testStandalone.Name, Namespace: testStandalone.Namespace}, testStandalone)
 	Expect(err).NotTo(HaveOccurred(), "failed to get standalone")
