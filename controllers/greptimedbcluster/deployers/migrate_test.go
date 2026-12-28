@@ -44,8 +44,9 @@ import (
 )
 
 const (
-	testDrainEndpoint  = "/admin/datanode/drain"
-	testStatusEndpoint = "/admin/procedure/status"
+	testDrainEndpoint           = "/admin/datanode/drain"
+	testStatusEndpoint          = "/admin/procedure/status"
+	testMarkSchedulableEndpoint = "/admin/datanode/mark-schedulable"
 )
 
 func TestMigrateTrackerResetKeepsOnlyCurrentNodes(t *testing.T) {
@@ -325,7 +326,7 @@ func TestScaleDownPodsHandlesDesiredReplicaChangeMidDrain(t *testing.T) {
 					return
 				}
 				_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": status})
-			case "/admin/datanode/mark-schedulable":
+			case testMarkSchedulableEndpoint:
 				var req struct {
 					NodeID uint64 `json:"node_id"`
 				}
@@ -472,7 +473,7 @@ func TestScaleDownPodsPersistsRetainedNodeMarkerRemoval(t *testing.T) {
 				return
 			}
 			w.WriteHeader(http.StatusNotFound)
-		case "/admin/datanode/mark-schedulable":
+		case testMarkSchedulableEndpoint:
 			var req struct {
 				NodeID uint64 `json:"node_id"`
 			}
@@ -579,7 +580,7 @@ func TestScaleDownPodsRetainsRetainedMarkerWhenSchedulingRestoreFails(t *testing
 			default:
 				w.WriteHeader(http.StatusNotFound)
 			}
-		case "/admin/datanode/mark-schedulable":
+		case testMarkSchedulableEndpoint:
 			var req struct {
 				NodeID uint64 `json:"node_id"`
 			}
