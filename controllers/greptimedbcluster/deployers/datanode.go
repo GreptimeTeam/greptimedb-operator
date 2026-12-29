@@ -691,16 +691,10 @@ func (d *DatanodeDeployer) migrateScaleDownPodsWithMetaURL(ctx context.Context, 
 	}
 
 	// A node whose scheduling restoration was pending can become a departing
-	// node again if the desired replica count changes back. Do not trust the
-	// pending marker as a completed drain: drop it and schedule a fresh drain.
-	for _, st := range tracker.snapshot() {
-		if st.Status != migrateStatusRestorePending {
-			continue
-		}
-		if _, ok := departing[st.NodeID]; ok {
-			d.clearMigrateMarker(cluster, st.NodeID)
-		}
-	}
+	// node again if the desired replica count changes back. Its marker is kept
+	// until a replacement drain is actually accepted (see migrateNode), so a
+	// retry deadline or failed submission cannot erase the outstanding
+	// restoration obligation.
 
 	// Poll any already-running drain on a still-departing node before starting a
 	// new one. The node list is reconstructed on every reconcile; when the
@@ -897,10 +891,10 @@ func (d *DatanodeDeployer) migrateNode(ctx context.Context, cluster *v1alpha1.Gr
 	proc, ok := tracker.get(nodeID)
 	if ok && proc.status == migrateStatusRestorePending {
 		// Scheduling restoration was pending; a new drain for this node must
-		// start a fresh procedure instead of polling the old one.
-		tracker.delete(nodeID)
+		// start a fresh procedure instead of polling the old one. Keep the
+		// marker in the tracker until SubmitDatanodeMigrate succeeds, so a
+		// retry deadline or transient failure does not lose the obligation.
 		ok = false
-		proc = migrateProc{}
 	}
 	if ok && proc.status == common.ProcedureStateDone {
 		// The node was migrated in a previous reconcile. The completed migrate is
@@ -1911,21 +1905,30 @@ func (d *DatanodeDeployer) turnOnMaintenanceMode(ctx context.Context, newSts *ap
 		return err
 	}
 
-	if cluster.Status.Datanode.MaintenanceMode || !d.isOldPodRestart(*newSts, *oldSts) {
+	if !d.isOldPodRestart(*newSts, *oldSts) {
 		return nil
 	}
 
-	klog.Infof("Turn on maintenance mode for datanode, cluster: %s, statefulset: %s", cluster.Name, newSts.Name)
-	if err := common.SetMaintenanceMode(common.GetMetaHTTPServiceURL(cluster), true); err != nil {
-		return err
+	// Persist the intended transition before calling metasrv. If the status
+	// write fails, maintenance mode has not been enabled yet; if the user later
+	// cancels the rollout the operator does not need to clean up an orphaned
+	// external state. If the HTTP call fails after the intent is persisted, the
+	// next reconcile retries enable while the rollout is pending, and a
+	// cancelled rollout disables it through turnOffMaintenanceMode.
+	if !cluster.Status.Datanode.MaintenanceMode {
+		cluster.Status.Datanode.MaintenanceMode = true
+		if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
+			cluster.Status.Datanode.MaintenanceMode = false
+			klog.Errorf("Failed to persist datanode maintenance mode enable intent: %s", err)
+			return err
+		}
 	}
-	cluster.Status.Datanode.MaintenanceMode = true
-	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-		// The HTTP call succeeded, but the status write did not. Revert the
-		// in-memory flag and return the error; the next reconcile will retry the
-		// idempotent enable call and persist the status before patching the roll.
-		cluster.Status.Datanode.MaintenanceMode = false
-		klog.Errorf("Failed to persist datanode maintenance mode: %s", err)
+
+	klog.Infof("Turn on maintenance mode for datanode, cluster: %s, statefulset: %s", cluster.Name, newSts.Name)
+	// Always call enable when a pod-restarting update is being applied, even if
+	// the persisted intent is already true: a previous disable may have succeeded
+	// while its status write failed, leaving the persisted intent stale.
+	if err := common.SetMaintenanceMode(common.GetMetaHTTPServiceURL(cluster), true); err != nil {
 		return err
 	}
 	return nil

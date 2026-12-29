@@ -2,11 +2,13 @@ package deployers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 
 	appsv1 "k8s.io/api/apps/v1"
@@ -222,8 +224,10 @@ func TestMaintenanceMode_OperatorRestartTurnsOffPersistedState(t *testing.T) {
 	})
 }
 
-// turnOn on an already-armed persisted cluster must not enable twice.
-func TestMaintenanceMode_PersistedStateIsIdempotent(t *testing.T) {
+// Re-applying a pod-restarting update with persisted intent true must still
+// reconcile the external maintenance mode to enabled: a previous disable may
+// have succeeded while its status write failed.
+func TestMaintenanceMode_ReapplyingRollReconcilesExternalState(t *testing.T) {
 	d, shared, _, ctx := newHarness(t)
 	callLog = nil
 
@@ -234,7 +238,100 @@ func TestMaintenanceMode_PersistedStateIsIdempotent(t *testing.T) {
 	if err := restarted.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "b"), shared); err != nil {
 		t.Fatalf("second turnOn: %v", err)
 	}
-	expectCalls(t, []string{"ON -> " + sharedHost})
+	expectCalls(t, []string{
+		"ON -> " + sharedHost,
+		"ON -> " + sharedHost,
+	})
+}
+
+// maintenanceFailingStatusClient injects a failure on the next Status().Update
+// while otherwise persisting status updates through the underlying fake client.
+type maintenanceFailingStatusClient struct {
+	client.Client
+	mu             sync.Mutex
+	failNextUpdate bool
+}
+
+func (c *maintenanceFailingStatusClient) failNextStatusUpdate() {
+	c.mu.Lock()
+	c.failNextUpdate = true
+	c.mu.Unlock()
+}
+
+func (c *maintenanceFailingStatusClient) Status() client.StatusWriter {
+	return &maintenanceFailingStatusWriter{client: c}
+}
+
+type maintenanceFailingStatusWriter struct {
+	statusNoopWriter
+	client *maintenanceFailingStatusClient
+}
+
+func (w *maintenanceFailingStatusWriter) Update(ctx context.Context, obj client.Object, opts ...client.SubResourceUpdateOption) error {
+	w.client.mu.Lock()
+	fail := w.client.failNextUpdate
+	w.client.failNextUpdate = false
+	w.client.mu.Unlock()
+	if fail {
+		return errors.New("injected status update failure")
+	}
+	return w.client.Client.Status().Update(ctx, obj, opts...)
+}
+
+// A failed status write while enabling maintenance mode must not leave metasrv
+// in maintenance mode after the user cancels the rollout: persist intent before
+// the external call, so a failed status write never enables it.
+func TestMaintenanceMode_EnableStatusWriteFailureThenCancel(t *testing.T) {
+	d, shared, _, ctx := newHarness(t)
+	failClient := &maintenanceFailingStatusClient{Client: d.Client}
+	failD := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: d.Scheme, Client: failClient}}
+	callLog = nil
+
+	failClient.failNextStatusUpdate()
+	if err := failD.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "b"), shared); err == nil {
+		t.Fatal("turnOn with failing status write error = nil, want error")
+	}
+	if armedFor(t, failD, shared) {
+		t.Fatal("maintenance mode status should remain false after failed enable status write")
+	}
+
+	// User cancels the rollout before the next reconcile; the post-sync hook
+	// must not need to disable a maintenance mode that was never enabled.
+	if err := failD.turnOffMaintenanceMode(ctx, shared); err != nil {
+		t.Fatalf("turnOff after cancelled rollout: %v", err)
+	}
+	expectCalls(t, nil)
+}
+
+// If disabling succeeds but persisting false fails, the next rollout must still
+// enable maintenance mode instead of trusting the stale persisted true flag.
+func TestMaintenanceMode_DisableStatusWriteFailureThenNewRollout(t *testing.T) {
+	d, shared, _, ctx := newHarness(t)
+	failClient := &maintenanceFailingStatusClient{Client: d.Client}
+	failD := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: d.Scheme, Client: failClient}}
+	callLog = nil
+
+	if err := failD.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "b"), shared); err != nil {
+		t.Fatalf("turnOn: %v", err)
+	}
+	failClient.failNextStatusUpdate()
+	if err := failD.turnOffMaintenanceMode(ctx, shared); err == nil {
+		t.Fatal("turnOff with failing status write error = nil, want error")
+	}
+	if !armedFor(t, failD, shared) {
+		t.Fatal("persisted maintenance mode should remain true after failed disable status write")
+	}
+
+	// A new rollout starts while the persisted flag is still true. The operator
+	// must issue enable again because the previous disable reached metasrv.
+	if err := failD.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "c"), shared); err != nil {
+		t.Fatalf("turnOn new rollout: %v", err)
+	}
+	expectCalls(t, []string{
+		"ON -> " + sharedHost,
+		"OFF -> " + sharedHost,
+		"ON -> " + sharedHost,
+	})
 }
 
 func expectCalls(t *testing.T, want []string) {
