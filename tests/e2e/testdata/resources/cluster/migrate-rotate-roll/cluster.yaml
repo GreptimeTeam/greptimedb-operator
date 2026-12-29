@@ -34,3 +34,5 @@ spec:
       region: ap-southeast-1
       endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
       secretName: s3-credentials
+  prometheusMonitor:
+    enabled: true

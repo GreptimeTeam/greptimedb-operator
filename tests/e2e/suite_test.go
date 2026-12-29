@@ -15,11 +15,13 @@
 package e2e
 
 import (
+	"context"
 	"path/filepath"
 	"testing"
 
 	. "github.com/onsi/ginkgo/v2"
 	. "github.com/onsi/gomega"
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
 
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
 	"k8s.io/client-go/kubernetes/scheme"
@@ -57,6 +59,9 @@ var _ = BeforeSuite(func() {
 	err = apiextensionsv1.AddToScheme(scheme.Scheme)
 	Expect(err).NotTo(HaveOccurred())
 
+	err = monitoringv1.AddToScheme(scheme.Scheme)
+	Expect(err).NotTo(HaveOccurred())
+
 	client, err := client.New(cfg, client.Options{Scheme: scheme.Scheme})
 	Expect(err).NotTo(HaveOccurred())
 	Expect(client).NotTo(BeNil())
@@ -65,4 +70,14 @@ var _ = BeforeSuite(func() {
 	h = helper.New(client)
 })
 
-var _ = AfterSuite(func() {})
+var _ = SynchronizedAfterSuite(func() {
+	// Runs on every parallel node after that node finishes its specs. Nothing
+	// per-node needs to be torn down here.
+}, func() {
+	// Runs once on the server after all nodes have finished their specs. Wipe the
+	// shared etcd so a repeated run against a reused kind cluster does not pick up
+	// stale metadata.
+	By("Cleaning up etcd data after the e2e suite")
+	err := h.CleanEtcdData(context.Background())
+	Expect(err).NotTo(HaveOccurred(), "failed to clean etcd data")
+})

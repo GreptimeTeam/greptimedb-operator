@@ -18,7 +18,6 @@ import (
 	"context"
 
 	. "github.com/onsi/ginkgo/v2"
-	. "github.com/onsi/gomega"
 
 	"github.com/GreptimeTeam/greptimedb-operator/tests/e2e/greptimedbcluster"
 )
@@ -27,11 +26,6 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 	var (
 		ctx = context.Background()
 	)
-
-	AfterEach(func() {
-		err := h.CleanEtcdData(ctx)
-		Expect(err).NotTo(HaveOccurred(), "failed to clean etcd data")
-	})
 
 	It("Test a basic cluster", func() {
 		greptimedbcluster.TestBasicCluster(ctx, h)
@@ -59,6 +53,22 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 
 	It("Test migrate region scale-down", func() {
 		greptimedbcluster.TestMigrateRegionScaleDown(ctx, h)
+	})
+
+	It("Test migrate region scale-up", func() {
+		greptimedbcluster.TestMigrateRegionScaleUp(ctx, h)
+	})
+
+	It("Test migrate region with simultaneous scale-down and rolling upgrade", func() {
+		greptimedbcluster.TestMigrateRegionScaleAndRoll(ctx, h)
+	})
+
+	It("Test migrate region scale-down during rolling upgrade", func() {
+		greptimedbcluster.TestMigrateRegionScaleDownDuringRoll(ctx, h)
+	})
+
+	It("Test migrate region read/write interruption", func() {
+		greptimedbcluster.TestMigrateRegionReadWrite(ctx, h)
 	})
 
 	It("Test a cluster with dedicated WAL", func() {

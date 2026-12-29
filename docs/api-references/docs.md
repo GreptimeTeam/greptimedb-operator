@@ -272,6 +272,7 @@ _Appears in:_
 | `migrateFailures` _integer_ | MigrateFailures counts consecutive migrate failures for the current migrate<br />operation. It drives the retry backoff and is persisted so the backoff<br />survives an operator restart. It resets to zero once a node migrates. |  |  |
 | `migrateRetryAt` _[Time](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#time-v1-meta)_ | MigrateRetryAt is the earliest time the next migrate submission is allowed.<br />It is persisted so the backoff deadline survives an operator restart and<br />holds even when a status write immediately re-enqueues the cluster. |  |  |
 | `migrateRegion` _[DatanodeMigrateRegion](#datanodemigrateregion)_ | MigrateRegion is the progress of a Rotate-policy region migration. It is<br />set while a rolling upgrade with a temp datanode group is in progress. |  |  |
+| `maintenanceMode` _boolean_ | MaintenanceMode records whether the operator has enabled metasrv<br />maintenance mode for an in-progress datanode rolling update. It is<br />persisted so a restarted operator can turn maintenance mode off again. |  |  |
 
 
 #### DatanodeStorageSpec
@@ -1301,7 +1302,7 @@ _Appears in:_
 | `additionalContainers` _[Container](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#container-v1-core) array_ | For most time, there is one main container in a pod(`frontend`/`meta`/`datanode`/`flownode`).<br />If specified, additional containers will be added to the pod as sidecar containers. |  |  |
 | `volumes` _[Volume](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#volume-v1-core) array_ | List of volumes that can be mounted by containers belonging to the pod. |  |  |
 | `securityContext` _[PodSecurityContext](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#podsecuritycontext-v1-core)_ | SecurityContext holds pod-level security attributes and common container settings. |  |  |
-| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the file storage of the temporary datanode. If not<br />set, the formal datanode's file storage is reused. The temp group's PVCs<br />are always deleted after the rolling upgrade completes, so<br />storageRetainPolicy is ignored. |  |  |
+| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the file storage of the temporary datanode. If not<br />set, the formal datanode's file storage is reused. The temp group's PVCs<br />follow the resolved storageRetainPolicy (default Retain), inherited from<br />the formal datanode unless overridden here. |  |  |
 
 
 #### TracingSpec

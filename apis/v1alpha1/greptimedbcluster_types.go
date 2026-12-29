@@ -483,8 +483,8 @@ type TempDatanodeGroupSpec struct {
 
 	// FileStorage configures the file storage of the temporary datanode. If not
 	// set, the formal datanode's file storage is reused. The temp group's PVCs
-	// are always deleted after the rolling upgrade completes, so
-	// storageRetainPolicy is ignored.
+	// follow the resolved storageRetainPolicy (default Retain), inherited from
+	// the formal datanode unless overridden here.
 	// +optional
 	FileStorage *FileStorage `json:"fs,omitempty"`
 }
@@ -1220,6 +1220,12 @@ type DatanodeStatus struct {
 	// set while a rolling upgrade with a temp datanode group is in progress.
 	// +optional
 	MigrateRegion *DatanodeMigrateRegion `json:"migrateRegion,omitempty"`
+
+	// MaintenanceMode records whether the operator has enabled metasrv
+	// maintenance mode for an in-progress datanode rolling update. It is
+	// persisted so a restarted operator can turn maintenance mode off again.
+	// +optional
+	MaintenanceMode bool `json:"maintenanceMode,omitempty"`
 }
 
 // FlownodeStatus is the status of flownode node.

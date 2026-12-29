@@ -49,6 +49,11 @@ const (
 	// DefaultTimeout is the default timeout for the e2e tests.
 	DefaultTimeout = 2 * time.Minute
 
+	// ClusterReadyTimeout is the timeout to wait for a cluster to reach the
+	// Running phase. Parallel test clusters pull images and provision volumes at
+	// the same time, so the 2 minute default is too tight for the larger clusters.
+	ClusterReadyTimeout = 5 * time.Minute
+
 	// DefaultEtcdNamespace is the default namespace for the etcd cluster.
 	DefaultEtcdNamespace = "etcd-cluster"
 
@@ -59,12 +64,26 @@ const (
 // Helper is a helper utility for e2e tests.
 type Helper struct {
 	client.Client
+
+	// runID is a per-run suffix applied to the etcd storeKeyPrefix and object
+	// storage root so repeated runs against a reused kind cluster do not pick up
+	// stale metadata.
+	runID string
+
+	// portForwardCmds tracks the port-forward processes started by this helper so
+	// they can be torn down without affecting parallel test nodes.
+	portForwardCmds []*exec.Cmd
 }
 
 // New creates a new Helper instance.
 func New(client client.Client) *Helper {
+	runID := os.Getenv("E2E_RUN_ID")
+	if runID == "" {
+		runID = fmt.Sprintf("e2e-%d", time.Now().UnixNano())
+	}
 	return &Helper{
 		Client: client,
+		runID:  runID,
 	}
 }
 
@@ -164,11 +183,13 @@ func (h *Helper) GetPVCs(ctx context.Context, namespace, resourceName string, fs
 	return common.GetPVCs(ctx, h.Client, namespace, resourceName, fsType)
 }
 
-// CleanEtcdData cleans up all data in etcd by executing the etcdctl command in the given pod.
+// CleanEtcdData cleans up this run's data in etcd by executing the etcdctl
+// command in the given pod. It only deletes keys under this run's prefix so other
+// runs or unrelated data on a reused kind cluster are left untouched.
 func (h *Helper) CleanEtcdData(ctx context.Context) error {
 	var (
 		cli  = "kubectl"
-		args = []string{"exec", "-n", DefaultEtcdNamespace, DefaultEtcdPodName, "--", "etcdctl", "del", "--prefix", ""}
+		args = []string{"exec", "-n", DefaultEtcdNamespace, DefaultEtcdPodName, "--", "etcdctl", "del", "--prefix", h.runID + "-"}
 	)
 
 	cmd := exec.CommandContext(ctx, cli, args...)
@@ -314,7 +335,8 @@ func FilterSSTKeys(before, after []string) []string {
 	return newKeys
 }
 
-// LoadCR loads the CR from the input yaml file and unmarshals it into the given object.
+// LoadCR loads the CR from the input yaml file, scopes its etcd storeKeyPrefix
+// and object storage root to this run, and unmarshals it into the given object.
 func (h *Helper) LoadCR(inputFile string, dstObject client.Object) error {
 	data, err := os.ReadFile(inputFile)
 	if err != nil {
@@ -325,7 +347,33 @@ func (h *Helper) LoadCR(inputFile string, dstObject client.Object) error {
 		return err
 	}
 
+	h.applyRunPrefix(dstObject)
 	return nil
+}
+
+// applyRunPrefix scopes the etcd storeKeyPrefix and object storage root to this
+// run so a reused kind cluster does not collide with a previous run's metadata.
+func (h *Helper) applyRunPrefix(obj client.Object) {
+	scope := func(s string) string {
+		if s == "" {
+			return h.runID
+		}
+		return fmt.Sprintf("%s-%s", h.runID, s)
+	}
+
+	switch v := obj.(type) {
+	case *greptimev1alpha1.GreptimeDBCluster:
+		if etcd := v.GetMeta().GetBackendStorage().GetEtcdStorage(); etcd != nil {
+			etcd.StoreKeyPrefix = scope(etcd.StoreKeyPrefix)
+		}
+		if s3 := v.GetObjectStorageProvider().GetS3Storage(); s3 != nil {
+			s3.Root = scope(s3.Root)
+		}
+	case *greptimev1alpha1.GreptimeDBStandalone:
+		if s3 := v.GetObjectStorageProvider().GetS3Storage(); s3 != nil {
+			s3.Root = scope(s3.Root)
+		}
+	}
 }
 
 // PortForward uses kubectl to port forward the service to a local random available port.
@@ -335,29 +383,36 @@ func (h *Helper) PortForward(ctx context.Context, namespace, svc string, srcPort
 		return "", err
 	}
 
-	// Start the port forwarding in a goroutine.
-	go func() {
-		var (
-			cli  = "kubectl"
-			args = []string{"port-forward", "-n", namespace, fmt.Sprintf("svc/%s", svc), fmt.Sprintf("%d:%d", randomPort, srcPort)}
-		)
+	var (
+		cli  = "kubectl"
+		args = []string{"port-forward", "-n", namespace, fmt.Sprintf("svc/%s", svc), fmt.Sprintf("%d:%d", randomPort, srcPort)}
+	)
 
-		fmt.Printf("Use kubectl to port forwarding %s/%s:%d to %d\n", namespace, svc, srcPort, randomPort)
-		cmd := exec.CommandContext(ctx, cli, args...)
-		if err := cmd.Run(); err != nil {
-			return
-		}
+	fmt.Printf("Use kubectl to port forwarding %s/%s:%d to %d\n", namespace, svc, srcPort, randomPort)
+	cmd := exec.CommandContext(ctx, cli, args...)
+	if err := cmd.Start(); err != nil {
+		return "", err
+	}
+	h.portForwardCmds = append(h.portForwardCmds, cmd)
+
+	// Reap the process in the background so it is not left as a zombie.
+	go func() {
+		_ = cmd.Wait()
 	}()
 
 	return fmt.Sprintf("localhost:%d", randomPort), nil
 }
 
-// KillPortForwardProcess kills the port forwarding process.
+// KillPortForwardProcess kills the port forwarding processes started by this
+// helper instance. It only kills its own processes so parallel test nodes do not
+// interfere with each other.
 func (h *Helper) KillPortForwardProcess() {
-	cmd := exec.Command("pkill", "-f", "kubectl port-forward")
-	if err := cmd.Run(); err != nil {
-		panic(err)
+	for _, cmd := range h.portForwardCmds {
+		if cmd != nil && cmd.Process != nil {
+			_ = cmd.Process.Kill()
+		}
 	}
+	h.portForwardCmds = nil
 }
 
 // TimestampInMillisecond returns the current timestamp in milliseconds.
