@@ -52,15 +52,6 @@ import (
 type DatanodeDeployer struct {
 	*CommonDeployer
 
-	// maintenanceMode tracks whether WE turned on datanode maintenance mode,
-	// PER CLUSTER (keyed by the cluster's NamespacedName). A single operator
-	// deployment typically reconciles several GreptimeDBClusters; with the
-	// previous single bool, the disable fired against whichever cluster's
-	// reconcile happened to run the post-sync hook while a datanode roll was
-	// in progress, leaving the actually-rolling cluster in maintenance mode
-	// (region failover + GC disabled) with no self-heal.
-	maintenanceMode sync.Map
-
 	// migrateTrackers tracks in-flight migrate procedure IDs per cluster and per
 	// datanode ID. It is keyed by the cluster's NamespacedName and maps to the
 	// cluster's migrateTracker. The state is intentionally in-memory: a migrate
@@ -1475,18 +1466,52 @@ func (d *DatanodeDeployer) deleteTempGroup(ctx context.Context, cluster *v1alpha
 		}
 	}
 
-	// Clean up the temp datanode's PVCs as well. The temp group inherits the
-	// cluster-level WAL and cache storage, so those PVCs must be cleaned up too.
-	for _, fsType := range []common.FileStorageType{
-		common.FileStorageTypeDatanode,
-		common.FileStorageTypeWAL,
-		common.FileStorageTypeCache,
-	} {
-		if err := d.deleteStorage(ctx, cluster.Namespace, tempName, fsType); err != nil {
+	// Clean up the temp datanode's PVCs according to storageRetainPolicy, the
+	// same way the formal datanode's PVCs are handled during cluster cleanup.
+	// Retain (the default) keeps the PVCs, which is important when the cluster
+	// is deleted mid-rotation while the temp group may still hold migrated
+	// leader regions.
+	tempFS := tempDatanodeFileStorage(cluster)
+	if tempFS != nil && !tempFS.IsUseEmptyDir() && tempFS.GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
+		if err := d.deleteStorage(ctx, cluster.Namespace, tempName, common.FileStorageTypeDatanode); err != nil {
+			return err
+		}
+	}
+
+	if cluster.GetWALProvider().GetRaftEngineWAL().GetFileStorage().GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
+		if err := d.deleteStorage(ctx, cluster.Namespace, tempName, common.FileStorageTypeWAL); err != nil {
+			return err
+		}
+	}
+
+	if cluster.GetObjectStorageProvider().GetCacheFileStorage().GetPolicy() == v1alpha1.StorageRetainPolicyTypeDelete {
+		if err := d.deleteStorage(ctx, cluster.Namespace, tempName, common.FileStorageTypeCache); err != nil {
 			return err
 		}
 	}
 	return nil
+}
+
+// tempDatanodeFileStorage returns the effective file storage configuration of
+// the auto-generated temp datanode group, applying the temp group's storage
+// override over the formal datanode's storage without mutating either spec.
+func tempDatanodeFileStorage(cluster *v1alpha1.GreptimeDBCluster) *v1alpha1.FileStorage {
+	dn := cluster.GetDatanode()
+	if dn == nil {
+		return nil
+	}
+
+	var fs *v1alpha1.FileStorage
+	if formal := dn.GetFileStorage(); formal != nil {
+		fs = formal.DeepCopy()
+	}
+	if migrate := dn.MigrateRegionBeforeTermination; migrate != nil && migrate.TempGroup != nil && migrate.TempGroup.FileStorage != nil {
+		if fs == nil {
+			fs = &v1alpha1.FileStorage{}
+		}
+		fs.MergeOverride(migrate.TempGroup.FileStorage)
+	}
+	return fs
 }
 
 // rotateTargetNodeID returns the migrate target for the given formal ordinal. The
@@ -1886,16 +1911,23 @@ func (d *DatanodeDeployer) turnOnMaintenanceMode(ctx context.Context, newSts *ap
 		return err
 	}
 
-	key := client.ObjectKeyFromObject(cluster)
-	if _, armed := d.maintenanceMode.Load(key); !armed && d.isOldPodRestart(*newSts, *oldSts) {
-		klog.Infof("Turn on maintenance mode for datanode, cluster: %s, statefulset: %s", cluster.Name, newSts.Name)
-		// FIXME(zyy17): Should record the maintenance mode in the status.
-		if err := common.SetMaintenanceMode(common.GetMetaHTTPServiceURL(cluster), true); err != nil {
-			return err
-		}
-		d.maintenanceMode.Store(key, true)
+	if cluster.Status.Datanode.MaintenanceMode || !d.isOldPodRestart(*newSts, *oldSts) {
+		return nil
 	}
 
+	klog.Infof("Turn on maintenance mode for datanode, cluster: %s, statefulset: %s", cluster.Name, newSts.Name)
+	if err := common.SetMaintenanceMode(common.GetMetaHTTPServiceURL(cluster), true); err != nil {
+		return err
+	}
+	cluster.Status.Datanode.MaintenanceMode = true
+	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
+		// The HTTP call succeeded, but the status write did not. Revert the
+		// in-memory flag and return the error; the next reconcile will retry the
+		// idempotent enable call and persist the status before patching the roll.
+		cluster.Status.Datanode.MaintenanceMode = false
+		klog.Errorf("Failed to persist datanode maintenance mode: %s", err)
+		return err
+	}
 	return nil
 }
 
@@ -1905,16 +1937,22 @@ func (d *DatanodeDeployer) turnOffMaintenanceMode(ctx context.Context, crdObject
 		return err
 	}
 
-	key := client.ObjectKeyFromObject(cluster)
-	if _, armed := d.maintenanceMode.Load(key); armed && d.shouldUseMaintenanceMode(cluster) {
-		klog.Infof("Turn off maintenance mode for datanode, cluster: %s", cluster.Name)
-		// FIXME(zyy17): Should record the maintenance mode in the status.
-		if err := common.SetMaintenanceMode(common.GetMetaHTTPServiceURL(cluster), false); err != nil {
-			return err
-		}
-		d.maintenanceMode.Delete(key)
+	if !cluster.Status.Datanode.MaintenanceMode {
+		return nil
 	}
 
+	klog.Infof("Turn off maintenance mode for datanode, cluster: %s", cluster.Name)
+	if err := common.SetMaintenanceMode(common.GetMetaHTTPServiceURL(cluster), false); err != nil {
+		return err
+	}
+	cluster.Status.Datanode.MaintenanceMode = false
+	if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
+		// The disable call succeeded; keep the persisted flag set so the next
+		// reconcile/idempotent disable attempts to clear it again.
+		cluster.Status.Datanode.MaintenanceMode = true
+		klog.Errorf("Failed to persist datanode maintenance mode disable: %s", err)
+		return err
+	}
 	return nil
 }
 

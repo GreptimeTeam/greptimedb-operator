@@ -83,6 +83,7 @@ func newHarness(t *testing.T) (*DatanodeDeployer, *v1alpha1.GreptimeDBCluster, *
 		WithObjects(sharedCluster, drillCluster,
 			makeSts("greptimedb-datanode", "greptimedb", "a"),
 			makeSts("greptimedb-fork-drill-datanode", "greptimedb-fork-drill", "a")).
+		WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).
 		Build()
 
 	// the singleton deployer, wired exactly as the manager does
@@ -94,8 +95,11 @@ func newHarness(t *testing.T) (*DatanodeDeployer, *v1alpha1.GreptimeDBCluster, *
 
 func armedFor(t *testing.T, d *DatanodeDeployer, cluster *v1alpha1.GreptimeDBCluster) bool {
 	t.Helper()
-	_, ok := d.maintenanceMode.Load(client.ObjectKeyFromObject(cluster))
-	return ok
+	reloaded := new(v1alpha1.GreptimeDBCluster)
+	if err := d.Get(context.Background(), client.ObjectKeyFromObject(cluster), reloaded); err != nil {
+		t.Fatalf("get cluster: %v", err)
+	}
+	return reloaded.Status.Datanode.MaintenanceMode
 }
 
 // A datanode roll on cluster A, with cluster A's own post-sync hook firing
@@ -188,6 +192,49 @@ func TestMaintenanceMode_InterleavedRolls_TrackedPerCluster(t *testing.T) {
 		"OFF -> " + sharedHost,
 		"OFF -> " + drillHost,
 	})
+}
+
+// Maintenance mode must survive an operator restart: the armed state is
+// persisted in the cluster status, so a new deployer instance can disable it.
+func TestMaintenanceMode_OperatorRestartTurnsOffPersistedState(t *testing.T) {
+	d, shared, _, ctx := newHarness(t)
+	callLog = nil
+
+	if err := d.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "b"), shared); err != nil {
+		t.Fatalf("turnOn: %v", err)
+	}
+	if !armedFor(t, d, shared) {
+		t.Fatal("maintenance mode should be persisted after turnOn")
+	}
+
+	// Simulate an operator restart: a brand new deployer has no in-memory state.
+	restarted := &DatanodeDeployer{CommonDeployer: d.CommonDeployer}
+	if err := restarted.turnOffMaintenanceMode(ctx, shared); err != nil {
+		t.Fatalf("turnOff after operator restart: %v", err)
+	}
+	if armedFor(t, restarted, shared) {
+		t.Fatal("persisted maintenance mode should be cleared after turnOff")
+	}
+
+	expectCalls(t, []string{
+		"ON -> " + sharedHost,
+		"OFF -> " + sharedHost,
+	})
+}
+
+// turnOn on an already-armed persisted cluster must not enable twice.
+func TestMaintenanceMode_PersistedStateIsIdempotent(t *testing.T) {
+	d, shared, _, ctx := newHarness(t)
+	callLog = nil
+
+	if err := d.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "b"), shared); err != nil {
+		t.Fatalf("first turnOn: %v", err)
+	}
+	restarted := &DatanodeDeployer{CommonDeployer: d.CommonDeployer}
+	if err := restarted.turnOnMaintenanceMode(ctx, makeSts("greptimedb-datanode", "greptimedb", "b"), shared); err != nil {
+		t.Fatalf("second turnOn: %v", err)
+	}
+	expectCalls(t, []string{"ON -> " + sharedHost})
 }
 
 func expectCalls(t *testing.T, want []string) {

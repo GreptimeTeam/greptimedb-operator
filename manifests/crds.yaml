@@ -36192,6 +36192,8 @@ spec:
                 type: array
               datanode:
                 properties:
+                  maintenanceMode:
+                    type: boolean
                   migrateFailures:
                     format: int32
                     type: integer

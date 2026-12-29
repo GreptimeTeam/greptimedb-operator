@@ -1674,7 +1674,7 @@ func TestCleanUpPreservesExplicitTempDatanodeGroupPVC(t *testing.T) {
 	}
 }
 
-func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
+func TestCleanUpWithFormalEmptyDirRetainsTempGroupPVCByDefault(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
@@ -1724,12 +1724,8 @@ func TestCleanUpWithFormalEmptyDirDeletesTempGroupPVC(t *testing.T) {
 	}
 
 	got := new(corev1.PersistentVolumeClaim)
-	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got)
-	if err == nil {
-		t.Fatal("temp group PVC should be deleted by CleanUp even when the formal datanode uses emptyDir")
-	}
-	if !apierrors.IsNotFound(err) {
-		t.Fatalf("unexpected error getting temp PVC: %v", err)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+		t.Fatalf("temp group PVC should be retained by CleanUp under the default Retain policy, got error: %v", err)
 	}
 }
 
@@ -1819,7 +1815,7 @@ func TestCleanUpPreservesFormalTempDatanodePVC(t *testing.T) {
 	}
 }
 
-func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
+func TestCleanUpRetainsTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	scheme := runtime.NewScheme()
 	_ = clientgoscheme.AddToScheme(scheme)
 	_ = v1alpha1.AddToScheme(scheme)
@@ -1862,12 +1858,8 @@ func TestCleanUpDeletesTempPVCWhenRotateRemovedMidUpgrade(t *testing.T) {
 	}
 
 	got := new(corev1.PersistentVolumeClaim)
-	err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got)
-	if err == nil {
-		t.Fatal("temp PVC should be deleted by CleanUp when MigrateRegion is recorded even if Rotate was removed")
-	}
-	if !apierrors.IsNotFound(err) {
-		t.Fatalf("unexpected error getting temp PVC: %v", err)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+		t.Fatalf("temp PVC should be retained by CleanUp under the default Retain policy even if Rotate was removed, got error: %v", err)
 	}
 }
 
@@ -2962,6 +2954,130 @@ func newRotateMigrateTestCluster() *v1alpha1.GreptimeDBCluster {
 				},
 			},
 		},
+	}
+}
+
+func makeTempGroupTestCluster(formalPolicy, tempPolicy v1alpha1.StorageRetainPolicyType) *v1alpha1.GreptimeDBCluster {
+	cluster := newRotateMigrateTestCluster()
+	cluster.Spec.Datanode.Storage = &v1alpha1.DatanodeStorageSpec{
+		FileStorage: &v1alpha1.FileStorage{StorageRetainPolicy: formalPolicy},
+	}
+	if tempPolicy != "" {
+		cluster.Spec.Datanode.MigrateRegionBeforeTermination.TempGroup = &v1alpha1.TempDatanodeGroupSpec{
+			FileStorage: &v1alpha1.FileStorage{StorageRetainPolicy: tempPolicy},
+		}
+	}
+	return cluster
+}
+
+func makeTempGroupPVCs(cluster *v1alpha1.GreptimeDBCluster) (*appsv1.StatefulSet, *corev1.PersistentVolumeClaim, *corev1.PersistentVolumeClaim, *corev1.PersistentVolumeClaim) {
+	tempName := common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind, tempDatanodeGroupName)
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: tempName, Namespace: cluster.Namespace}}
+	labels := func(fsType common.FileStorageType) map[string]string {
+		l := map[string]string{constant.GreptimeDBComponentName: tempName}
+		if fsType != common.FileStorageTypeDatanode {
+			l[common.FileStorageTypeLabelKey] = string(fsType)
+		}
+		return l
+	}
+	dataPVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: "datanode-" + tempName + "-0", Namespace: cluster.Namespace, Labels: labels(common.FileStorageTypeDatanode),
+	}}
+	walPVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: "wal-" + tempName + "-0", Namespace: cluster.Namespace, Labels: labels(common.FileStorageTypeWAL),
+	}}
+	cachePVC := &corev1.PersistentVolumeClaim{ObjectMeta: metav1.ObjectMeta{
+		Name: "cache-" + tempName + "-0", Namespace: cluster.Namespace, Labels: labels(common.FileStorageTypeCache),
+	}}
+	return sts, dataPVC, walPVC, cachePVC
+}
+
+func TestDeleteTempGroupFollowsStorageRetainPolicy(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	t.Run("retains PVCs by default", func(t *testing.T) {
+		cluster := makeTempGroupTestCluster(v1alpha1.StorageRetainPolicyTypeRetain, "")
+		sts, dataPVC, walPVC, cachePVC := makeTempGroupPVCs(cluster)
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, sts, dataPVC, walPVC, cachePVC).Build()
+		d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+		if err := d.deleteTempGroup(context.Background(), cluster); err != nil {
+			t.Fatalf("deleteTempGroup() error = %v", err)
+		}
+
+		gotSts := new(appsv1.StatefulSet)
+		if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(sts), gotSts); !apierrors.IsNotFound(err) {
+			t.Fatalf("temp statefulset should be deleted, got err=%v", err)
+		}
+		for _, pvc := range []*corev1.PersistentVolumeClaim{dataPVC, walPVC, cachePVC} {
+			got := new(corev1.PersistentVolumeClaim)
+			if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+				t.Fatalf("temp PVC %s should be retained by default, got err=%v", pvc.Name, err)
+			}
+		}
+	})
+
+	t.Run("temp override Delete deletes the data PVC", func(t *testing.T) {
+		cluster := makeTempGroupTestCluster(v1alpha1.StorageRetainPolicyTypeRetain, v1alpha1.StorageRetainPolicyTypeDelete)
+		cluster.Spec.WALProvider = &v1alpha1.WALProviderSpec{
+			RaftEngineWAL: &v1alpha1.RaftEngineWAL{
+				FileStorage: &v1alpha1.FileStorage{StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeDelete},
+			},
+		}
+		cluster.Spec.ObjectStorageProvider = &v1alpha1.ObjectStorageProviderSpec{
+			Cache: &v1alpha1.CacheStorage{
+				FileStorage: &v1alpha1.FileStorage{StorageRetainPolicy: v1alpha1.StorageRetainPolicyTypeDelete},
+			},
+		}
+		sts, dataPVC, walPVC, cachePVC := makeTempGroupPVCs(cluster)
+		fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, sts, dataPVC, walPVC, cachePVC).Build()
+		d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+		if err := d.deleteTempGroup(context.Background(), cluster); err != nil {
+			t.Fatalf("deleteTempGroup() error = %v", err)
+		}
+
+		for _, pvc := range []*corev1.PersistentVolumeClaim{dataPVC, walPVC, cachePVC} {
+			got := new(corev1.PersistentVolumeClaim)
+			if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); !apierrors.IsNotFound(err) {
+				t.Fatalf("temp PVC %s should be deleted with Delete policy, got err=%v", pvc.Name, err)
+			}
+		}
+	})
+}
+
+func TestCleanUpMidRotationRetainsTempPVCByDefault(t *testing.T) {
+	scheme := runtime.NewScheme()
+	_ = clientgoscheme.AddToScheme(scheme)
+	_ = v1alpha1.AddToScheme(scheme)
+	_ = monitoringv1.AddToScheme(scheme)
+
+	cluster := makeTempGroupTestCluster(v1alpha1.StorageRetainPolicyTypeRetain, "")
+	cluster.Status.Datanode.MigrateRegion = &v1alpha1.DatanodeMigrateRegion{
+		Ordinal: 2,
+		Phase:   v1alpha1.DatanodeMigrateRegionPhaseMigrate,
+		Policy:  v1alpha1.MigrateRegionPolicyRotate,
+	}
+	sts, dataPVC, walPVC, cachePVC := makeTempGroupPVCs(cluster)
+	fakeClient := fake.NewClientBuilder().WithScheme(scheme).WithObjects(cluster, sts, dataPVC, walPVC, cachePVC).Build()
+	d := &DatanodeDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: fakeClient}}
+
+	if err := d.CleanUp(context.Background(), cluster); err != nil {
+		t.Fatalf("CleanUp() error = %v", err)
+	}
+
+	gotSts := new(appsv1.StatefulSet)
+	if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(sts), gotSts); !apierrors.IsNotFound(err) {
+		t.Fatalf("temp statefulset should be deleted during cleanup, got err=%v", err)
+	}
+	for _, pvc := range []*corev1.PersistentVolumeClaim{dataPVC, walPVC, cachePVC} {
+		got := new(corev1.PersistentVolumeClaim)
+		if err := fakeClient.Get(context.Background(), client.ObjectKeyFromObject(pvc), got); err != nil {
+			t.Fatalf("temp PVC %s should survive cluster deletion mid-rotation, got err=%v", pvc.Name, err)
+		}
 	}
 }
 
