@@ -91,6 +91,9 @@ spec:
       maxSurge: 25%
   datanode:
     httpPort: 4000
+    migrateRegionBeforeTermination:
+      enabled: true
+      tempGroup: {}
     rpcPort: 4001
     replicas: 1
     logging: {}

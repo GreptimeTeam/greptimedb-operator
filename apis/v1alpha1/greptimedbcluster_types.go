@@ -453,7 +453,9 @@ const (
 type MigrateRegionBeforeTerminationSpec struct {
 	// Enabled indicates whether to migrate leader regions off a datanode before
 	// it is removed by a scale-down or before its pod is restarted by a rolling
-	// update. It requires GreptimeDB >= v1.4.0 and is disabled by default.
+	// update. It requires GreptimeDB >= v1.4.0 and object storage. It is enabled
+	// by default for single-datanode clusters with object storage configured;
+	// set enabled: false to opt out.
 	// +optional
 	Enabled bool `json:"enabled,omitempty"`
 
@@ -523,7 +525,9 @@ type DatanodeSpec struct {
 	StartNodeID *int32 `json:"startNodeID,omitempty"`
 
 	// MigrateRegionBeforeTermination configures leader region migration off the
-	// datanode before scale-down or rolling update.
+	// datanode before scale-down or rolling update. For single-datanode clusters
+	// with object storage configured, it is enabled by default unless this block
+	// is specified (set enabled: false to opt out).
 	// +optional
 	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
 }

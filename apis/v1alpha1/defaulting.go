@@ -45,13 +45,34 @@ func (in *GreptimeDBCluster) SetDefaults() error {
 		return err
 	}
 
-	// Default the Rotate policy's temp group so it can be omitted in the CR.
+	// Enable migrate-region-before-termination by default when object storage is
+	// configured, then default the Rotate policy's temp group so it can be
+	// omitted in the CR.
+	in.defaultMigrateRegionBeforeTermination()
 	in.defaultMigrateRegionTempGroup()
 
 	// Set the default config merge strategy to ConfigMergeStrategyInjectedDataFirst.
 	in.Spec.ConfigMergeStrategy = ConfigMergeStrategyInjectedDataFirst
 
 	return nil
+}
+
+// defaultMigrateRegionBeforeTermination enables leader-region migration before
+// datanode termination by default for single-datanode clusters that have object
+// storage configured. Migration requires object storage, so clusters without it
+// keep the legacy behavior. An explicit migrateRegionBeforeTermination block is
+// preserved as-is, allowing users to disable the feature with enabled: false.
+func (in *GreptimeDBCluster) defaultMigrateRegionBeforeTermination() {
+	dn := in.GetDatanode()
+	if dn == nil || dn.MigrateRegionBeforeTermination != nil {
+		return
+	}
+	if !in.hasObjectStorage() {
+		return
+	}
+	dn.MigrateRegionBeforeTermination = &MigrateRegionBeforeTerminationSpec{
+		Enabled: true,
+	}
 }
 
 // defaultMigrateRegionTempGroup defaults the temp group for the Datanode

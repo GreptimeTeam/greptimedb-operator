@@ -333,6 +333,108 @@ func TestStandaloneSpecIsEnableHTTPAPIServer(t *testing.T) {
 	}
 }
 
+func TestDefaultMigrateRegionBeforeTermination(t *testing.T) {
+	objectStorage := &ObjectStorageProviderSpec{
+		S3: &S3Storage{Bucket: "bucket", Region: "region", Root: "/"},
+	}
+
+	t.Run("object storage enables migrate region by default", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				ObjectStorageProvider: objectStorage.DeepCopy(),
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		migrate := cluster.Spec.Datanode.MigrateRegionBeforeTermination
+		if migrate == nil || !migrate.Enabled {
+			t.Fatalf("migrateRegionBeforeTermination = %#v, want enabled by default", migrate)
+		}
+		if !cluster.Spec.Datanode.IsMigrateRegionEnabled() {
+			t.Fatal("IsMigrateRegionEnabled() = false, want true")
+		}
+		if migrate.TempGroup == nil {
+			t.Fatal("expected default Rotate temp group, got nil")
+		}
+		if migrate.Policy != "" {
+			t.Fatalf("expected raw policy to stay empty, got %q", migrate.Policy)
+		}
+		if err := cluster.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v, want nil", err)
+		}
+	})
+
+	t.Run("explicit disable is preserved", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				ObjectStorageProvider: objectStorage.DeepCopy(),
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					MigrateRegionBeforeTermination: &MigrateRegionBeforeTerminationSpec{
+						Enabled: false,
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		migrate := cluster.Spec.Datanode.MigrateRegionBeforeTermination
+		if migrate == nil || migrate.Enabled {
+			t.Fatalf("migrateRegionBeforeTermination = %#v, want explicit disabled preserved", migrate)
+		}
+		if migrate.TempGroup != nil {
+			t.Fatalf("expected disabled migration to leave TempGroup nil, got %v", migrate.TempGroup)
+		}
+	})
+
+	t.Run("no object storage leaves migration disabled", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination != nil {
+			t.Fatalf("migrateRegionBeforeTermination = %#v, want nil without object storage", cluster.Spec.Datanode.MigrateRegionBeforeTermination)
+		}
+		if cluster.Spec.Datanode.IsMigrateRegionEnabled() {
+			t.Fatal("IsMigrateRegionEnabled() = true, want false without object storage")
+		}
+		if err := cluster.Validate(); err != nil {
+			t.Fatalf("Validate() error = %v, want nil", err)
+		}
+	})
+
+	t.Run("datanode groups are not defaulted", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				ObjectStorageProvider: objectStorage.DeepCopy(),
+				DatanodeGroups: []*DatanodeSpec{
+					{
+						Name:          "group0",
+						ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		if cluster.Spec.DatanodeGroups[0].MigrateRegionBeforeTermination != nil {
+			t.Fatalf("datanode group migration = %#v, want nil (not supported for datanodeGroups)", cluster.Spec.DatanodeGroups[0].MigrateRegionBeforeTermination)
+		}
+	})
+}
+
 func TestDefaultMigrateRegionTempGroup(t *testing.T) {
 	t.Run("rotate defaults an empty temp group", func(t *testing.T) {
 		cluster := &GreptimeDBCluster{
