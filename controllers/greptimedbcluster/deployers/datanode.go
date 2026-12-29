@@ -924,9 +924,11 @@ func (d *DatanodeDeployer) migrateNode(ctx context.Context, cluster *v1alpha1.Gr
 	if err != nil {
 		if stderrors.Is(err, common.ErrDatanodeMigrateProcedureNotFound) {
 			// metasrv garbage-collected the procedure after it finished or failed.
-			// Drop the dead procedure so the next reconcile resubmits a fresh
-			// migrate, and apply the failed-class backoff.
-			tracker.delete(nodeID)
+			// Keep a RestorePending marker so a node that becomes a survivor still
+			// gets its scheduling restored; while it remains departing, migrateNode
+			// starts a fresh drain once the retry deadline passes.
+			proc.status = migrateStatusRestorePending
+			tracker.put(nodeID, proc)
 			return false, d.retryMigrate(ctx, cluster, fmt.Errorf("%w: procedure %s no longer exists", common.ErrDatanodeMigrateFailed, proc.procedureID))
 		}
 		return false, d.retryMigrate(ctx, cluster, err)
@@ -949,7 +951,11 @@ func (d *DatanodeDeployer) migrateNode(ctx context.Context, cluster *v1alpha1.Gr
 		klog.Infof("Migrated datanode %d", nodeID)
 		return true, nil
 	case common.ProcedureStateFailed, common.ProcedureStatePoisoned:
-		tracker.delete(nodeID)
+		// Preserve the obligation as RestorePending: if the target later changes
+		// and this node survives, its scheduling fence must still be lifted; if it
+		// remains departing, a fresh drain is submitted after the retry backoff.
+		proc.status = migrateStatusRestorePending
+		tracker.put(nodeID, proc)
 		msg := fmt.Sprintf("migrate procedure %s for datanode %d ended in state %s", proc.procedureID, nodeID, status)
 		if procError != "" {
 			msg = fmt.Sprintf("%s: %s", msg, procError)

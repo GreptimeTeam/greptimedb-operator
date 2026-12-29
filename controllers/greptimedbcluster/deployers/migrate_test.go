@@ -453,6 +453,121 @@ func TestScaleDownPodsHandlesDesiredReplicaChangeMidDrain(t *testing.T) {
 // when the node becomes departing and then surviving again. Clearing it before
 // a replacement drain is accepted would lose the scheduling-restoration
 // obligation and could leave the node fenced while scale-down proceeds.
+// A failed or garbage-collected drain on a departing node must retain a
+// RestorePending marker. If the desired replica count later increases so the
+// node survives, the operator must still restore its scheduling eligibility.
+func TestScaleDownPodsPreservesRestorePendingOnFailedOrGoneProcedure(t *testing.T) {
+	for _, mode := range []string{"failed", "gone"} {
+		t.Run(mode, func(t *testing.T) {
+			var (
+				mu         sync.Mutex
+				submitted  []uint64
+				markCalls  []uint64
+				p1Terminal bool
+			)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				switch r.URL.Path {
+				case testDrainEndpoint:
+					var req struct {
+						NodeID uint64 `json:"node_id"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					mu.Lock()
+					submitted = append(submitted, req.NodeID)
+					mu.Unlock()
+					_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": fmt.Sprintf("p-%d", req.NodeID)})
+				case testStatusEndpoint:
+					procID := r.URL.Query().Get("procedure_id")
+					mu.Lock()
+					terminal := p1Terminal
+					mu.Unlock()
+					switch procID {
+					case testProcP1:
+						if !terminal {
+							_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": common.ProcedureStateRunning})
+							return
+						}
+						if mode == "failed" {
+							_ = json.NewEncoder(w).Encode(map[string]string{
+								"procedure_id": procID,
+								"status":       common.ProcedureStateFailed,
+								"error":        "boom",
+							})
+							return
+						}
+						w.WriteHeader(http.StatusBadRequest)
+						_ = json.NewEncoder(w).Encode(map[string]any{"code": 1004, "error": "Procedure not found: p-1"})
+					case testProcP2:
+						_ = json.NewEncoder(w).Encode(map[string]string{"procedure_id": procID, "status": common.ProcedureStateRunning})
+					default:
+						w.WriteHeader(http.StatusNotFound)
+					}
+				case testMarkSchedulableEndpoint:
+					var req struct {
+						NodeID uint64 `json:"node_id"`
+					}
+					if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+						w.WriteHeader(http.StatusBadRequest)
+						return
+					}
+					mu.Lock()
+					markCalls = append(markCalls, req.NodeID)
+					mu.Unlock()
+					_ = json.NewEncoder(w).Encode(map[string]any{"node_id": req.NodeID, "schedulable": true})
+				default:
+					w.WriteHeader(http.StatusNotFound)
+				}
+			}))
+			defer srv.Close()
+
+			d, cluster := newScaleDownTestDeployer(t, 2)
+			sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+				Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+				Namespace: cluster.Namespace,
+			}}
+
+			// 3 -> 1: node 1 starts draining and is tracked as Running.
+			if _, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL); err != nil {
+				t.Fatalf("first call error = %v, want nil", err)
+			}
+			mu.Lock()
+			p1Terminal = true
+			mu.Unlock()
+
+			// Polling the failed/gone procedure returns a retry error but retains
+			// RestorePending.
+			if _, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 1, 3, srv.URL); err == nil {
+				t.Fatal("second call error = nil, want retry error")
+			}
+			if proc, ok := d.getMigrateTracker(cluster).get(1); !ok || proc.status != migrateStatusRestorePending {
+				t.Fatalf("tracker entry for node 1 = %#v (ok=%v), want RestorePending", proc, ok)
+			}
+
+			// After backoff, target increases to 2 so node 1 survives. Its
+			// scheduling must be restored before node 2 is drained.
+			cluster.Status.Datanode.MigrateRetryAt = nil
+			cluster.Status.Datanode.MigrateFailures = 0
+			if migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 2, 3, srv.URL); err != nil || migrated {
+				t.Fatalf("third call = (%v, %v), want (false, nil)", migrated, err)
+			}
+			mu.Lock()
+			defer mu.Unlock()
+			if !reflect.DeepEqual(markCalls, []uint64{1}) {
+				t.Fatalf("mark-schedulable calls = %v, want [1]", markCalls)
+			}
+			if !reflect.DeepEqual(submitted, []uint64{1, 2}) {
+				t.Fatalf("submitted drains = %v, want [1 2]", submitted)
+			}
+			if _, ok := d.getMigrateTracker(cluster).get(1); ok {
+				t.Fatal("node 1 RestorePending marker still present after restore")
+			}
+		})
+	}
+}
+
 func TestScaleDownPodsPreservesRestorePendingAcrossRetryDeadline(t *testing.T) {
 	var (
 		mu        sync.Mutex
@@ -2202,6 +2317,9 @@ func TestMigrateNodeFailedWrapsRetryError(t *testing.T) {
 	if retryErr.After != common.MigrateRetryFailedBase {
 		t.Fatalf("retryErr.After = %s, want %s", retryErr.After, common.MigrateRetryFailedBase)
 	}
+	if proc, ok := tracker.get(7); !ok || proc.status != migrateStatusRestorePending {
+		t.Fatalf("tracker entry = %#v (ok=%v), want RestorePending marker", proc, ok)
+	}
 }
 
 func TestMigrateNodeHonorsDeadlineBeforePolling(t *testing.T) {
@@ -2667,7 +2785,8 @@ func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 
 	tracker := &migrateTracker{proc: map[uint64]migrateProc{7: {procedureID: "p-dead", status: common.ProcedureStateRunning}}}
 
-	// Polling the dead procedure drops it from the tracker and backs off.
+	// Polling the dead procedure keeps a RestorePending marker and backs off so a
+	// surviving node can still have its scheduling restored later.
 	migrated, err := d.migrateNode(context.Background(), cluster, srv.URL, tracker, 7, nil)
 	if migrated {
 		t.Fatal("migrateNode() migrated = true, want false")
@@ -2676,8 +2795,8 @@ func TestMigrateNodeResubmitsWhenProcedureNotFound(t *testing.T) {
 	if !errors.As(err, &retryErr) {
 		t.Fatalf("migrateNode() error = %v, want *deployer.RetryError", err)
 	}
-	if _, ok := tracker.get(7); ok {
-		t.Fatal("tracker still holds the dead procedure, want it dropped")
+	if proc, ok := tracker.get(7); !ok || proc.status != migrateStatusRestorePending {
+		t.Fatalf("tracker entry = %#v (ok=%v), want RestorePending marker", proc, ok)
 	}
 	if submitCalls != 0 {
 		t.Fatalf("submit calls = %d, want 0 while polling the dead procedure", submitCalls)
