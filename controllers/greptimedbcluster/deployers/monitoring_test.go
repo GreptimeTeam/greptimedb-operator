@@ -92,25 +92,25 @@ func createTestPipelines(t *testing.T, cluster *v1alpha1.GreptimeDBCluster) map[
 	t.Helper()
 
 	uploaded := make(map[string]string)
-	transport := http.DefaultTransport
-	t.Cleanup(func() { http.DefaultTransport = transport })
-	http.DefaultTransport = roundTripperFunc(func(req *http.Request) (*http.Response, error) {
-		file, _, err := req.FormFile("file")
-		if err != nil {
-			return nil, err
-		}
-		defer file.Close()
+	d := &MonitoringDeployer{
+		httpClient: &http.Client{
+			Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+				file, _, err := req.FormFile("file")
+				if err != nil {
+					return nil, err
+				}
+				defer file.Close()
 
-		data, err := io.ReadAll(file)
-		if err != nil {
-			return nil, err
-		}
-		uploaded[path.Base(req.URL.Path)] = string(data)
+				data, err := io.ReadAll(file)
+				if err != nil {
+					return nil, err
+				}
+				uploaded[path.Base(req.URL.Path)] = string(data)
 
-		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
-	})
-
-	d := &MonitoringDeployer{}
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader("")), Request: req}, nil
+			}),
+		},
+	}
 	pipelines, err := d.pipelines(cluster)
 	if err != nil {
 		t.Fatalf("pipelines() error = %v", err)
