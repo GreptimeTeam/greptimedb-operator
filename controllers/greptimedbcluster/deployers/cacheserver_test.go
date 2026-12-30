@@ -16,6 +16,7 @@ package deployers
 
 import (
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
@@ -35,6 +36,8 @@ import (
 	"github.com/GreptimeTeam/greptimedb-operator/controllers/constant"
 	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
 )
+
+const testCacheServerResourceName = "test-cache-server"
 
 func newTestCacheServerCluster() *v1alpha1.GreptimeDBCluster {
 	cluster := &v1alpha1.GreptimeDBCluster{
@@ -150,7 +153,7 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		t.Fatalf("missing object: cm=%v svc=%v sts=%v pm=%v", cm != nil, svc != nil, sts != nil, pm != nil)
 	}
 
-	resourceName := "test-cache-server"
+	resourceName := testCacheServerResourceName
 	if cm.Name != resourceName || svc.Name != resourceName || sts.Name != resourceName || pm.Name != resourceName {
 		t.Fatalf("unexpected resource names: %s %s %s %s", cm.Name, svc.Name, sts.Name, pm.Name)
 	}
@@ -332,7 +335,7 @@ func TestCacheServerCleanUpRetainPolicy(t *testing.T) {
 				Name:      name,
 				Namespace: "default",
 				Labels: map[string]string{
-					constant.GreptimeDBComponentName: "test-cache-server",
+					constant.GreptimeDBComponentName: testCacheServerResourceName,
 					common.FileStorageTypeLabelKey:   string(common.FileStorageTypeCacheServer),
 				},
 			},
@@ -369,18 +372,29 @@ func TestCacheServerCleanUpRetainPolicy(t *testing.T) {
 	})
 }
 
+func cacheServerOwnerRef(cluster *v1alpha1.GreptimeDBCluster) metav1.OwnerReference {
+	return metav1.OwnerReference{
+		APIVersion: "greptime.io/v1alpha1",
+		Kind:       "GreptimeDBCluster",
+		Name:       cluster.Name,
+		UID:        cluster.UID,
+		Controller: ptr.To(true),
+	}
+}
+
 func TestCacheServerDisableRemovesResources(t *testing.T) {
 	scheme := newTestScheme(t)
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "test-uid"},
 		Spec:       v1alpha1.GreptimeDBClusterSpec{},
 	}
-	resourceName := "test-cache-server"
+	resourceName := testCacheServerResourceName
+	ownerRefs := []metav1.OwnerReference{cacheServerOwnerRef(cluster)}
 	existing := []client.Object{
-		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
-		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
-		&monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
+		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default", UID: "sts-uid", OwnerReferences: ownerRefs}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default", UID: "svc-uid", OwnerReferences: ownerRefs}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default", UID: "cm-uid", OwnerReferences: ownerRefs}},
+		&monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default", UID: "pm-uid", OwnerReferences: ownerRefs}},
 	}
 	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing...).Build()
 	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: cl}}
@@ -392,5 +406,76 @@ func TestCacheServerDisableRemovesResources(t *testing.T) {
 		if !k8serrors.IsNotFound(err) {
 			t.Fatalf("%T %s should be deleted, got error: %v", obj, obj.GetName(), err)
 		}
+	}
+}
+
+func TestCacheServerDisablePreservesUnownedAndForeignResources(t *testing.T) {
+	scheme := newTestScheme(t)
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "test-uid"},
+		Spec:       v1alpha1.GreptimeDBClusterSpec{},
+	}
+	resourceName := testCacheServerResourceName
+	foreignOwner := metav1.OwnerReference{
+		APIVersion: "apps/v1",
+		Kind:       "Deployment",
+		Name:       "other-owner",
+		UID:        "other-uid",
+		Controller: ptr.To(true),
+	}
+	ownedSts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name: resourceName, Namespace: "default", UID: "sts-uid",
+		OwnerReferences: []metav1.OwnerReference{cacheServerOwnerRef(cluster)},
+	}}
+	foreignSvc := &corev1.Service{ObjectMeta: metav1.ObjectMeta{
+		Name: resourceName, Namespace: "default", UID: "svc-uid",
+		OwnerReferences: []metav1.OwnerReference{foreignOwner},
+	}}
+	unownedCM := &corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{
+		Name: resourceName, Namespace: "default", UID: "cm-uid",
+	}}
+	foreignPM := &monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{
+		Name: resourceName, Namespace: "default", UID: "pm-uid",
+		OwnerReferences: []metav1.OwnerReference{foreignOwner},
+	}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(ownedSts, foreignSvc, unownedCM, foreignPM).Build()
+	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: cl}}
+	if err := d.Sync(context.Background(), cluster, d); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(ownedSts), new(appsv1.StatefulSet)); !k8serrors.IsNotFound(err) {
+		t.Fatalf("owned StatefulSet should be deleted, got error: %v", err)
+	}
+	for _, obj := range []client.Object{foreignSvc, unownedCM, foreignPM} {
+		got := obj.DeepCopyObject().(client.Object)
+		if err := cl.Get(context.Background(), client.ObjectKeyFromObject(obj), got); err != nil {
+			t.Fatalf("unrelated %T %s should be preserved, got error: %v", obj, obj.GetName(), err)
+		}
+	}
+}
+
+func TestCacheServerDisableMonitoringRemovesOwnedPodMonitor(t *testing.T) {
+	scheme := newTestScheme(t)
+	cluster := newTestCacheServerCluster()
+	cluster.Spec.PrometheusMonitor.Enabled = false
+
+	resourceName := testCacheServerResourceName
+	pm := &monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{
+		Name: resourceName, Namespace: "default", UID: "pm-uid",
+		OwnerReferences: []metav1.OwnerReference{cacheServerOwnerRef(cluster)},
+	}}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pm).WithStatusSubresource(&v1alpha1.GreptimeDBCluster{}).Build()
+	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{
+		Scheme:          scheme,
+		Client:          cl,
+		DefaultDeployer: deployer.DefaultDeployer{Client: cl},
+	}}
+	err := d.Sync(context.Background(), cluster, d)
+	if err != nil && !errors.Is(err, deployer.ErrSyncNotReady) {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	if err := cl.Get(context.Background(), client.ObjectKeyFromObject(pm), new(monitoringv1.PodMonitor)); !k8serrors.IsNotFound(err) {
+		t.Fatalf("owned PodMonitor should be deleted when monitoring is disabled, got error: %v", err)
 	}
 }

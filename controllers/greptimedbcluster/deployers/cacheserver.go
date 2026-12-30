@@ -58,6 +58,34 @@ func (d *CacheServerDeployer) NewBuilder(crdObject client.Object) deployer.Build
 	}
 }
 
+// deleteOwnedResource fetches an object by name and only deletes it when it is
+// controlled by the given cluster. It also uses the object UID as a delete
+// precondition so a concurrently recreated resource with the same name cannot
+// be removed by mistake. Missing CRDs (e.g. PodMonitor when Prometheus Operator
+// is not installed) are treated as already absent.
+func (d *CacheServerDeployer) deleteOwnedResource(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, obj client.Object) error {
+	key := client.ObjectKey{Namespace: cluster.Namespace, Name: obj.GetName()}
+	if err := d.Get(ctx, key, obj); err != nil {
+		if errors.IsNotFound(err) || meta.IsNoMatchError(err) {
+			return nil
+		}
+		return err
+	}
+	if !metav1.IsControlledBy(obj, cluster) {
+		klog.Infof("Skip deleting %T %s/%s because it is not controlled by cluster %s", obj, cluster.Namespace, obj.GetName(), cluster.Name)
+		return nil
+	}
+
+	var opts []client.DeleteOption
+	if uid := obj.GetUID(); uid != "" {
+		opts = append(opts, client.Preconditions{UID: &uid})
+	}
+	if err := d.Delete(ctx, obj, opts...); err != nil && !errors.IsNotFound(err) && !meta.IsNoMatchError(err) {
+		return err
+	}
+	return nil
+}
+
 // Sync removes previously created cache server resources when spec.cacheServer
 // is removed, so disabling the optional component actually tears it down. PVCs
 // are intentionally left untouched because the retain policy is no longer in
@@ -67,29 +95,40 @@ func (d *CacheServerDeployer) Sync(ctx context.Context, crdObject client.Object,
 	if err != nil {
 		return err
 	}
-	if cluster.GetCacheServer() != nil {
-		return d.DefaultDeployer.Sync(ctx, crdObject, operator)
-	}
 
 	resourceName := common.ResourceName(cluster.Name, v1alpha1.CacheServerRoleKind)
-	objects := []client.Object{
-		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
-		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
-		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
-		&monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
+	if cluster.GetCacheServer() == nil {
+		objects := []client.Object{
+			&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
+			&corev1.Service{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
+			&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
+			&monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}},
+		}
+		for _, obj := range objects {
+			if err := d.deleteOwnedResource(ctx, cluster, obj); err != nil {
+				return err
+			}
+		}
+		if cluster.Status.CacheServer.Replicas != 0 || cluster.Status.CacheServer.ReadyReplicas != 0 {
+			cluster.Status.CacheServer = v1alpha1.CacheServerStatus{}
+			if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	for _, obj := range objects {
-		if err := d.Delete(ctx, obj); err != nil && !errors.IsNotFound(err) && !meta.IsNoMatchError(err) {
+
+	// The generic deployer does not prune objects that disappear from the
+	// generated set. Remove the PodMonitor explicitly when monitoring is
+	// disabled so a stale monitor does not remain.
+	if cluster.Spec.PrometheusMonitor == nil || !cluster.Spec.PrometheusMonitor.Enabled {
+		pm := &monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Namespace: cluster.Namespace, Name: resourceName}}
+		if err := d.deleteOwnedResource(ctx, cluster, pm); err != nil {
 			return err
 		}
 	}
-	if cluster.Status.CacheServer.Replicas != 0 || cluster.Status.CacheServer.ReadyReplicas != 0 {
-		cluster.Status.CacheServer = v1alpha1.CacheServerStatus{}
-		if err := UpdateStatus(ctx, cluster, d.Client); err != nil {
-			return err
-		}
-	}
-	return nil
+
+	return d.DefaultDeployer.Sync(ctx, crdObject, operator)
 }
 
 func (d *CacheServerDeployer) Generate(crdObject client.Object) ([]client.Object, error) {

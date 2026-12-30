@@ -3522,10 +3522,10 @@ spec:
                   limits:
                     properties:
                       capacity:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
+                        pattern: ^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$
                         type: string
                       indexCapacity:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
+                        pattern: ^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$
                         type: string
                       maxConcurrentFills:
                         format: int32
@@ -3540,10 +3540,10 @@ spec:
                         minimum: 1
                         type: integer
                       maxObject:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
+                        pattern: ^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$
                         type: string
                       maxStaging:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
+                        pattern: ^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$
                         type: string
                       readIdleTimeout:
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$

@@ -225,6 +225,27 @@ func TestValidateCacheServer(t *testing.T) {
 	}, objectStorage).Validate(); err != nil {
 		t.Fatalf("expected supported cache server byte units to be accepted: %v", err)
 	}
+	// GreptimeDB ReadableSize treats GB as a binary unit: 9GB + 1.5GiB = 10.5GiB.
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "10GiB", IndexCapacity: "9GB", MaxStaging: "1.5GiB", MaxObject: "1GiB"},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected GB to be treated as binary GiB during limit validation")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "11GiB", IndexCapacity: "9GB", MaxStaging: "1.5GiB", MaxObject: "1GiB"},
+	}, objectStorage).Validate(); err != nil {
+		t.Fatalf("expected mixed binary units within capacity to be accepted: %v", err)
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "1G", IndexCapacity: "512M", MaxStaging: "512M", MaxObject: "1B"},
+	}, objectStorage).Validate(); err != nil {
+		t.Fatalf("expected short binary units to be accepted: %v", err)
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "1024", IndexCapacity: "512", MaxStaging: "512", MaxObject: "1"},
+	}, objectStorage).Validate(); err != nil {
+		t.Fatalf("expected unitless byte sizes to be accepted: %v", err)
+	}
 	if err := newCluster(&CacheServerSpec{
 		Limits: &CacheServerLimitsSpec{MaxConcurrentReaders: ptr.To(int32(0))},
 	}, objectStorage).Validate(); err == nil {

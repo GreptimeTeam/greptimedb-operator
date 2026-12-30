@@ -284,31 +284,38 @@ func validatePositiveQuantity(name, value string) (resource.Quantity, error) {
 }
 
 var (
-	cacheServerQuantityPattern = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$`)
+	cacheServerQuantityPattern = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?(?:[eE][+-]?[0-9]+)?)(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$`)
 	cacheServerQuantityUnits   = map[string]*big.Int{
+		"":    big.NewInt(1),
 		"B":   big.NewInt(1),
-		"KB":  big.NewInt(1000),
+		"K":   big.NewInt(1024),
+		"KB":  big.NewInt(1024),
 		"KiB": big.NewInt(1024),
-		"MB":  big.NewInt(1000 * 1000),
+		"M":   big.NewInt(1024 * 1024),
+		"MB":  big.NewInt(1024 * 1024),
 		"MiB": big.NewInt(1024 * 1024),
-		"GB":  big.NewInt(1000 * 1000 * 1000),
+		"G":   big.NewInt(1024 * 1024 * 1024),
+		"GB":  big.NewInt(1024 * 1024 * 1024),
 		"GiB": big.NewInt(1024 * 1024 * 1024),
-		"TB":  big.NewInt(1000 * 1000 * 1000 * 1000),
+		"T":   big.NewInt(1024 * 1024 * 1024 * 1024),
+		"TB":  big.NewInt(1024 * 1024 * 1024 * 1024),
 		"TiB": big.NewInt(1024 * 1024 * 1024 * 1024),
-		"PB":  big.NewInt(1000 * 1000 * 1000 * 1000 * 1000),
+		"P":   big.NewInt(1024 * 1024 * 1024 * 1024 * 1024),
+		"PB":  big.NewInt(1024 * 1024 * 1024 * 1024 * 1024),
 		"PiB": big.NewInt(1024 * 1024 * 1024 * 1024 * 1024),
 	}
 )
 
-// validateCacheServerByteSize validates the byte-size format accepted by the
-// cache server: B, KB, KiB, MB, MiB, GB, GiB, TB, TiB, PB, PiB.
-func validateCacheServerByteSize(name, value string) (*big.Rat, error) {
+// validateCacheServerByteSize matches GreptimeDB ReadableSize parsing: all
+// suffixes are binary units (K/KB/KiB = 1024, M/MB/MiB = 1024^2, ...), decimal
+// values are truncated to whole bytes, and an omitted unit means bytes.
+func validateCacheServerByteSize(name, value string) (*big.Int, error) {
 	if value == "" {
 		return nil, fmt.Errorf("%s must not be empty", name)
 	}
 	matches := cacheServerQuantityPattern.FindStringSubmatch(value)
 	if matches == nil {
-		return nil, fmt.Errorf("%s is not a valid quantity: only B, KB, KiB, MB, MiB, GB, GiB, TB, TiB, PB, and PiB are supported", name)
+		return nil, fmt.Errorf("%s is not a valid quantity", name)
 	}
 	size, ok := new(big.Rat).SetString(matches[1])
 	if !ok {
@@ -319,10 +326,11 @@ func validateCacheServerByteSize(name, value string) (*big.Rat, error) {
 		return nil, fmt.Errorf("%s uses an unsupported unit %q", name, matches[2])
 	}
 	size.Mul(size, new(big.Rat).SetInt(unit))
-	if size.Sign() <= 0 {
+	bytes := new(big.Int).Quo(size.Num(), size.Denom())
+	if bytes.Sign() <= 0 {
 		return nil, fmt.Errorf("%s must be greater than zero", name)
 	}
-	return size, nil
+	return bytes, nil
 }
 
 func validateCacheServerTomlConfig(input string) error {
@@ -414,11 +422,11 @@ func (in *GreptimeDBCluster) validateCacheServer() error {
 		return err
 	}
 
-	indexAndStaging := new(big.Rat).Add(indexCapacity, maxStaging)
+	indexAndStaging := new(big.Int).Add(indexCapacity, maxStaging)
 	if indexAndStaging.Cmp(capacity) > 0 {
 		return fmt.Errorf("cacheServer.limits.indexCapacity + maxStaging must be less than or equal to capacity")
 	}
-	minBudget := new(big.Rat).Set(indexCapacity)
+	minBudget := new(big.Int).Set(indexCapacity)
 	if maxStaging.Cmp(minBudget) < 0 {
 		minBudget.Set(maxStaging)
 	}

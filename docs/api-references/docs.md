@@ -88,10 +88,10 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `capacity` _string_ | Capacity is the total cache directory budget, including published files,<br />evicted files still being read, and staging data. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
-| `indexCapacity` _string_ | IndexCapacity is the upper bound of indexed cache file bytes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
-| `maxStaging` _string_ | MaxStaging is the shared staging limit for all in-progress writes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
-| `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
+| `capacity` _string_ | Capacity is the total cache directory budget, including published files,<br />evicted files still being read, and staging data. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `indexCapacity` _string_ | IndexCapacity is the upper bound of indexed cache file bytes. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `maxStaging` _string_ | MaxStaging is the shared staging limit for all in-progress writes. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
 | `maxConcurrentReaders` _integer_ | MaxConcurrentReaders is the maximum number of concurrent reads. |  | Minimum: 1 <br /> |
 | `maxConcurrentWriters` _integer_ | MaxConcurrentWriters is the maximum number of concurrent writes. |  | Minimum: 1 <br /> |
 | `maxConcurrentFills` _integer_ | MaxConcurrentFills is the maximum number of concurrent background fills.<br />Fills also consume local write slots and staging space. |  | Minimum: 1 <br /> |
