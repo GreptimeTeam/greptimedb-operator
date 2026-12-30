@@ -111,7 +111,6 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("object_store.endpoint", "http://s3.example.com")
 	check("object_store.access_key_id", "test-ak")
 	check("object_store.secret_access_key", "test-sk")
-	check("object_store.probe_on_startup", false)
 	check("limits.capacity", "128GiB")
 	check("limits.index_capacity", "100GiB")
 	check("limits.max_staging", "20GiB")

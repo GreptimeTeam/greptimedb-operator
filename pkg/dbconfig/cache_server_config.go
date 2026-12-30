@@ -89,9 +89,6 @@ func (c *CacheServerConfig) configureObjectStorage(namespace string, accessor v1
 	c.AccountName = storage.AccountName
 	c.AccountKey = storage.AccountKey
 	c.EnableVirtualHostStyle = storage.EnableVirtualHostStyle
-	// Cache server is an optional acceleration path; it should not fail to
-	// start when object storage is temporarily unavailable.
-	c.ProbeOnStartup = ptr.To(false)
 
 	return nil
 }

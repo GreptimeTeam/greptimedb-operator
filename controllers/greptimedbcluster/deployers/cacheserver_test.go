@@ -165,7 +165,6 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		`type = "S3"`,
 		`bucket = "bucket"`,
 		`root = "s3-root"`,
-		`probe_on_startup = false`,
 		`[storage]`,
 		`root = "/data/greptimedb"`,
 	} {
