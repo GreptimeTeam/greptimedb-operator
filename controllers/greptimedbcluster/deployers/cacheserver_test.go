@@ -155,7 +155,7 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		`[grpc]`,
 		`bind_addr = "0.0.0.0:4001"`,
 		`[http]`,
-		`addr = "0.0.0.0:4002"`,
+		`addr = "0.0.0.0:4000"`,
 		`[storage]`,
 		`root = "/data/greptimedb"`,
 	} {
@@ -214,7 +214,7 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		}
 	}
 	if len(main.Ports) != 2 || main.Ports[0].Name != "rpc" || main.Ports[0].ContainerPort != 4001 ||
-		main.Ports[1].Name != "http" || main.Ports[1].ContainerPort != 4002 {
+		main.Ports[1].Name != "http" || main.Ports[1].ContainerPort != 4000 {
 		t.Errorf("unexpected container ports: %+v", main.Ports)
 	}
 	if len(tpl.Spec.InitContainers) != 0 {

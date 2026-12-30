@@ -112,7 +112,7 @@ func TestFromClusterForCacheServerConfigIPv6(t *testing.T) {
 			Meta:       &v1alpha1.MetaSpec{RPCPort: 3002},
 			CacheServer: &v1alpha1.CacheServerSpec{
 				RPCPort:  4001,
-				HTTPPort: 4002,
+				HTTPPort: 4000,
 			},
 		},
 	}
@@ -127,8 +127,8 @@ func TestFromClusterForCacheServerConfigIPv6(t *testing.T) {
 	if got := tree.Get("grpc.bind_addr"); got != "[::]:4001" {
 		t.Errorf("grpc.bind_addr = %#v, want [::]:4001", got)
 	}
-	if got := tree.Get("http.addr"); got != "[::]:4002" {
-		t.Errorf("http.addr = %#v, want [::]:4002", got)
+	if got := tree.Get("http.addr"); got != "[::]:4000" {
+		t.Errorf("http.addr = %#v, want [::]:4000", got)
 	}
 	if got := tree.Get("limits.capacity"); got != v1alpha1.DefaultCacheServerCapacity {
 		t.Errorf("limits.capacity = %#v, want %s", got, v1alpha1.DefaultCacheServerCapacity)
