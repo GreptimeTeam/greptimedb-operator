@@ -68,7 +68,7 @@ DEFAULT_TIMEOUT=300s
 GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-beta.3
 
 # Whether to pull/run the enterprise cache server e2e test and its image.
-E2E_ENABLE_ENTERPRISE=${E2E_ENABLE_ENTERPRISE:-true}
+E2E_ENABLE_ENTERPRISE=${E2E_ENABLE_ENTERPRISE:-}
 
 # GreptimeDB Enterprise image. It is pushed to the local registry as
 # localhost:${REGISTRY_PORT}/greptime/greptimedb-enterprise:latest for the

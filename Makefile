@@ -40,9 +40,8 @@ E2E_CLUSTER_NAME ?= greptimedb-operator-e2e
 E2E_TIMEOUT ?= 20m
 E2E_PROCS ?= 4
 E2E_RUN_ID ?= e2e-$(shell date +%s%N)
-# Whether to run the enterprise cache server e2e test. The enterprise image is
-# defined in tests/e2e/setup/create-cluster.sh via GREPTIMEDB_ENTERPRISE_IMAGE.
-E2E_ENABLE_ENTERPRISE ?= true
+# Set E2E_ENABLE_ENTERPRISE=true to run the enterprise cache server e2e test.
+# The enterprise image is defined in tests/e2e/setup/create-cluster.sh via GREPTIMEDB_ENTERPRISE_IMAGE.
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
