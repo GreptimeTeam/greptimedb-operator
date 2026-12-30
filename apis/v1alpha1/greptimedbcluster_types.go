@@ -346,6 +346,11 @@ type FrontendSpec struct {
 	// +optional
 	EnableObjectStorage *bool `json:"enableObjectStorage,omitempty"`
 
+	// EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin
+	// for frontend instances. It defaults to false.
+	// +optional
+	EnableRemoteCache *bool `json:"enableRemoteCache,omitempty"`
+
 	// AuditLog configures audit logging for the frontend
 	// This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions.
 	// +optional
@@ -390,6 +395,14 @@ func (in *FrontendSpec) GetConfig() string {
 // ShouldInjectObjectStorage returns whether object storage configurations should be injected into frontend instances.
 func (in *FrontendSpec) ShouldInjectObjectStorage() bool {
 	return in != nil && in.EnableObjectStorage != nil && *in.EnableObjectStorage
+}
+
+// GetEnableRemoteCache returns whether the enterprise remote cache plugin is enabled for the frontend.
+func (in *FrontendSpec) GetEnableRemoteCache() *bool {
+	if in != nil {
+		return in.EnableRemoteCache
+	}
+	return nil
 }
 
 // IsEnableHTTPAPIServer returns whether the dedicated HTTP API server is enabled.
@@ -526,6 +539,12 @@ type DatanodeSpec struct {
 	// datanode before scale-down or rolling update.
 	// +optional
 	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
+
+	// EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin
+	// for datanode instances. It defaults to true when spec.cacheServer is configured and enabled,
+	// and false otherwise.
+	// +optional
+	EnableRemoteCache *bool `json:"enableRemoteCache,omitempty"`
 }
 
 var _ RoleSpec = &DatanodeSpec{}
@@ -587,6 +606,14 @@ func (in *DatanodeSpec) GetDataHome() string {
 func (in *DatanodeSpec) GetStartNodeID() *int32 {
 	if in != nil {
 		return in.StartNodeID
+	}
+	return nil
+}
+
+// GetEnableRemoteCache returns whether the enterprise remote cache plugin is enabled for the datanode.
+func (in *DatanodeSpec) GetEnableRemoteCache() *bool {
+	if in != nil {
+		return in.EnableRemoteCache
 	}
 	return nil
 }

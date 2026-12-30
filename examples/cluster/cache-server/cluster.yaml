@@ -9,6 +9,8 @@ spec:
       image: greptime/greptimedb-enterprise:latest
   frontend:
     replicas: 1
+    # Remote cache client is disabled on frontend by default; uncomment to enable it.
+    # enableRemoteCache: true
   meta:
     replicas: 1
     backendStorage:
@@ -17,6 +19,9 @@ spec:
           - "etcd.etcd-cluster.svc.cluster.local:2379"
   datanode:
     replicas: 2
+    # Remote cache client is enabled by default when cacheServer is configured.
+    # Set enableRemoteCache to false to opt out, or configure it via datanode.config.
+    enableRemoteCache: true
   cacheServer:
     replicas: 2
     availabilityZone: az-a

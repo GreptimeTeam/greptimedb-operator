@@ -340,6 +340,7 @@ _Appears in:_
 | `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
 | `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. |  |  |
+| `enableRemoteCache` _boolean_ | EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin<br />for datanode instances. It defaults to true when spec.cacheServer is configured and enabled,<br />and false otherwise. |  |  |
 
 
 #### DatanodeStatus
@@ -501,6 +502,7 @@ _Appears in:_
 | `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy. |  |  |
 | `slowQuery` _[SlowQuery](#slowquery)_ | SlowQuery is the slow query configuration. |  |  |
 | `enableObjectStorage` _boolean_ | EnableObjectStorage indicates whether to inject object storage configurations into frontend instances.<br />If true, the object storage configurations from the cluster will be injected into the frontend config.<br />Default to false. |  |  |
+| `enableRemoteCache` _boolean_ | EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin<br />for frontend instances. It defaults to false. |  |  |
 | `auditLog` _[AuditLogSpec](#auditlogspec)_ | AuditLog configures audit logging for the frontend<br />This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions. |  |  |
 
 

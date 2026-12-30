@@ -7103,6 +7103,8 @@ spec:
                 properties:
                   config:
                     type: string
+                  enableRemoteCache:
+                    type: boolean
                   httpPort:
                     format: int32
                     maximum: 65535
@@ -14150,6 +14152,8 @@ spec:
                   properties:
                     config:
                       type: string
+                    enableRemoteCache:
+                      type: boolean
                     httpPort:
                       format: int32
                       maximum: 65535
@@ -24753,6 +24757,8 @@ spec:
                     type: boolean
                   enableObjectStorage:
                     type: boolean
+                  enableRemoteCache:
+                    type: boolean
                   httpApiServerPort:
                     format: int32
                     maximum: 65535
@@ -28390,6 +28396,8 @@ spec:
                       default: true
                       type: boolean
                     enableObjectStorage:
+                      type: boolean
+                    enableRemoteCache:
                       type: boolean
                     httpApiServerPort:
                       format: int32

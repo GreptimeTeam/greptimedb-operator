@@ -68,6 +68,12 @@ func (c *FrontendConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
+	remoteCacheEnabled := false
+	if enable := frontendSpec.GetEnableRemoteCache(); enable != nil {
+		remoteCacheEnabled = *enable
+	}
+	c.ConfigureRemoteCache(remoteCacheEnabled, cacheServerAvailabilityZone(cluster))
+
 	c.ConfigureAuditLog(frontendSpec.GetAuditLog())
 	c.ConfigureLogging(frontendSpec.GetLogging())
 	c.ConfigureSlowQuery(frontendSpec.GetSlowQuery())

@@ -248,6 +248,24 @@ type PluginConfig struct {
 	Plugins []map[string]interface{} `tomlmapping:"plugins"`
 }
 
+// ConfigureRemoteCache appends the enterprise remote cache client plugin when enabled.
+func (c *PluginConfig) ConfigureRemoteCache(enable bool, availabilityZone string) {
+	if !enable {
+		return
+	}
+
+	remoteCache := map[string]interface{}{
+		"enable": true,
+	}
+	if availabilityZone != "" {
+		remoteCache["availability_zone"] = availabilityZone
+	}
+
+	c.Plugins = append(c.Plugins, map[string]interface{}{
+		"experimental_remote_cache": remoteCache,
+	})
+}
+
 func (c *PluginConfig) ConfigureAuditLog(spec *v1alpha1.AuditLogSpec) {
 	if spec == nil {
 		return

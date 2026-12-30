@@ -112,6 +112,74 @@ func FromStandalone(standalone *v1alpha1.GreptimeDBStandalone) ([]byte, error) {
 	return Marshal(cfg, standalone.Spec.ConfigMergeStrategy)
 }
 
+func mergePluginConfig(input *toml.Tree, field reflect.Value, strategy v1alpha1.ConfigMergeStrategy) error {
+	if field.Kind() != reflect.Slice || field.Type().Elem().Kind() != reflect.Map || field.Len() == 0 {
+		return nil
+	}
+
+	operatorPlugins := make([]*toml.Tree, 0, field.Len())
+	for i := 0; i < field.Len(); i++ {
+		plugin, ok := field.Index(i).Interface().(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tree, err := toml.TreeFromMap(plugin)
+		if err != nil {
+			return err
+		}
+		operatorPlugins = append(operatorPlugins, tree)
+	}
+	if len(operatorPlugins) == 0 {
+		return nil
+	}
+
+	var existing []*toml.Tree
+	switch value := input.Get("plugins").(type) {
+	case []*toml.Tree:
+		existing = append(existing, value...)
+	case []interface{}:
+		for _, item := range value {
+			if tree, ok := item.(*toml.Tree); ok {
+				existing = append(existing, tree)
+			}
+		}
+	}
+
+	if len(existing) == 0 {
+		input.Set("plugins", operatorPlugins)
+		return nil
+	}
+
+	for _, operatorPlugin := range operatorPlugins {
+		matched := -1
+		for i, existingPlugin := range existing {
+			for _, key := range operatorPlugin.Keys() {
+				if existingPlugin.Has(key) {
+					matched = i
+					break
+				}
+			}
+			if matched >= 0 {
+				break
+			}
+		}
+
+		if matched == -1 {
+			existing = append(existing, operatorPlugin)
+			continue
+		}
+		if strategy == v1alpha1.ConfigMergeStrategyInjectedDataFirst {
+			continue
+		}
+		for _, key := range operatorPlugin.Keys() {
+			existing[matched].Set(key, operatorPlugin.Get(key))
+		}
+	}
+
+	input.Set("plugins", existing)
+	return nil
+}
+
 // mergeConfig merges the input config data with the config struct.
 // The config struct have higher priority than the input config data.
 func mergeConfig(input *toml.Tree, config interface{}, strategy v1alpha1.ConfigMergeStrategy) (string, error) {
@@ -133,6 +201,13 @@ func mergeConfig(input *toml.Tree, config interface{}, strategy v1alpha1.ConfigM
 	for i := 0; i < valueOf.NumField(); i++ {
 		tag := typeOf.Field(i).Tag.Get(TOMLMappingFieldTag)
 		if tag == "" {
+			continue
+		}
+
+		if tag == "plugins" {
+			if err := mergePluginConfig(input, valueOf.Field(i), strategy); err != nil {
+				return "", err
+			}
 			continue
 		}
 

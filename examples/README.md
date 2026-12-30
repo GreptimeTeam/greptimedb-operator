@@ -48,4 +48,4 @@ The following examples suppose that you have installed the etcd cluster in the `
 ### Cluster
 
 - [Audit Logs](./cluster/audit-logs/cluster.yaml): Create a GreptimeDB cluster with frontend audit logging enabled.
-- [Cache Server](./cluster/cache-server/cluster.yaml): Create a GreptimeDB cluster with the enterprise cache server component. It requires object storage to be configured.
+- [Cache Server](./cluster/cache-server/cluster.yaml): Create a GreptimeDB cluster with the enterprise cache server component. It requires object storage to be configured; datanode remote cache clients are enabled by default and frontend remote cache is opt-in via `enableRemoteCache`.
