@@ -206,6 +206,7 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 	for _, want := range []string{
 		"cache-server start",
 		"--config-file /etc/greptimedb/config.toml",
+		"--http-addr 0.0.0.0:4000",
 		"--rpc-bind-addr 0.0.0.0:4001",
 		"--rpc-server-addr $(POD_IP):4001",
 	} {
