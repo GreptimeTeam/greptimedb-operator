@@ -117,13 +117,13 @@ const (
 	DefaultCacheServerHeartbeatInterval = "5s"
 
 	// DefaultCacheServerCapacity is the default total capacity budget for the cache server.
-	DefaultCacheServerCapacity = "64Gi"
+	DefaultCacheServerCapacity = "50Gi"
 
 	// DefaultCacheServerIndexCapacity is the default index capacity for the cache server.
-	DefaultCacheServerIndexCapacity = "56Gi"
+	DefaultCacheServerIndexCapacity = "20Gi"
 
 	// DefaultCacheServerMaxStaging is the default max staging capacity for the cache server.
-	DefaultCacheServerMaxStaging = "8Gi"
+	DefaultCacheServerMaxStaging = "20Gi"
 
 	// DefaultCacheServerMaxObject is the default max object size for the cache server.
 	DefaultCacheServerMaxObject = "6Gi"
@@ -138,10 +138,10 @@ const (
 	DefaultCacheServerWriteIdleTimeout = "30s"
 
 	// DefaultCacheServerFileStorageName is the default file storage name for the cache server.
-	DefaultCacheServerFileStorageName = "cache-server"
+	DefaultCacheServerFileStorageName = "data"
 
 	// DefaultCacheServerFileStorageSize is the default file storage size for the cache server.
-	DefaultCacheServerFileStorageSize = "128Gi"
+	DefaultCacheServerFileStorageSize = "64Gi"
 
 	// DefaultCacheServerFileStorageMountPath is the default file storage mount path for the cache server.
 	DefaultCacheServerFileStorageMountPath = DefaultDataHome
