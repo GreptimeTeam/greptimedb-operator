@@ -110,5 +110,4 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 	It("Test a cluster with HTTP API server", func() {
 		greptimedbcluster.TestClusterHTTPAPIServer(ctx, h)
 	})
-
 })
