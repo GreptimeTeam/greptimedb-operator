@@ -157,12 +157,13 @@ func (d *MonitoringDeployer) createPipeline(cluster *v1alpha1.GreptimeDBCluster,
 	}
 	w.Close()
 
+	payload := b.Bytes()
 	standaloneName := common.ResourceName(common.MonitoringServiceName(cluster.Name), v1alpha1.StandaloneRoleKind)
 	svc := fmt.Sprintf("%s.%s.svc.cluster.local:%d", standaloneName, cluster.Namespace, cluster.Spec.Monitoring.Standalone.HTTPPort)
 	hc := d.client()
 
 	operation := func() error {
-		req, err := http.NewRequest("POST", fmt.Sprintf("http://%s/v1/events/pipelines/%s", svc, pipelineName), &b)
+		req, err := http.NewRequest("POST", fmt.Sprintf("http://%s/v1/events/pipelines/%s", svc, pipelineName), bytes.NewReader(payload))
 		if err != nil {
 			return err
 		}

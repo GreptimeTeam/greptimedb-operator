@@ -192,3 +192,82 @@ func TestMonitoringPipelines(t *testing.T) {
 		})
 	}
 }
+
+func TestCreatePipelineRetryPreservesBody(t *testing.T) {
+	const wantPipeline = "transform:\n  - field: msg\n    type: string\n"
+
+	tests := []struct {
+		name     string
+		pipeline string
+	}{
+		{
+			name:     "non-empty pipeline",
+			pipeline: wantPipeline,
+		},
+		{
+			name:     "empty pipeline",
+			pipeline: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var attempts int
+			var received []string
+
+			d := &MonitoringDeployer{
+				httpClient: &http.Client{
+					Transport: roundTripperFunc(func(req *http.Request) (*http.Response, error) {
+						attempts++
+						file, _, err := req.FormFile("file")
+						if err != nil {
+							return &http.Response{
+								StatusCode: http.StatusBadRequest,
+								Body:       io.NopCloser(strings.NewReader(err.Error())),
+								Request:    req,
+							}, nil
+						}
+						defer file.Close()
+
+						data, err := io.ReadAll(file)
+						if err != nil {
+							return nil, err
+						}
+						received = append(received, string(data))
+
+						if attempts == 1 {
+							return &http.Response{
+								StatusCode: http.StatusServiceUnavailable,
+								Body:       io.NopCloser(strings.NewReader("server not ready")),
+								Request:    req,
+							}, nil
+						}
+
+						return &http.Response{
+							StatusCode: http.StatusOK,
+							Body:       io.NopCloser(strings.NewReader("")),
+							Request:    req,
+						}, nil
+					}),
+				},
+			}
+
+			cluster := newTestMonitoringBuilder("", "").Cluster
+			if err := d.createPipeline(cluster, tt.pipeline, "test-pipeline"); err != nil {
+				t.Fatalf("createPipeline() error = %v", err)
+			}
+
+			if attempts != 2 {
+				t.Fatalf("attempts = %d, want 2", attempts)
+			}
+			if len(received) != 2 {
+				t.Fatalf("received %d bodies, want 2", len(received))
+			}
+			for i, got := range received {
+				if got != tt.pipeline {
+					t.Errorf("attempt %d body = %q, want %q", i+1, got, tt.pipeline)
+				}
+			}
+		})
+	}
+}
