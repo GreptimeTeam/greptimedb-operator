@@ -209,6 +209,7 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		"--http-addr 0.0.0.0:4000",
 		"--rpc-bind-addr 0.0.0.0:4001",
 		"--rpc-server-addr $(POD_IP):4001",
+		"--metasrv-addrs test-meta.default:3002",
 	} {
 		if !strings.Contains(mainArgs, want) {
 			t.Errorf("main args %q missing %q", mainArgs, want)
