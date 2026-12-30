@@ -110,7 +110,22 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
+      - name: Check AliCloud registry credentials
+        id: alicloud
+        shell: bash
+        env:
+          ALICLOUD_USERNAME: ${{ secrets.ALICLOUD_USERNAME }}
+          ALICLOUD_PASSWORD: ${{ secrets.ALICLOUD_PASSWORD }}
+        run: |
+          if [ -n "${ALICLOUD_USERNAME}" ] && [ -n "${ALICLOUD_PASSWORD}" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "AliCloud registry credentials are not available (e.g. pull request from a fork); enterprise cache server e2e will be skipped."
+          fi
+
       - name: Login to AliCloud Container Registry
+        if: steps.alicloud.outputs.available == 'true'
         uses: docker/login-action@v3
         with:
           registry: greptime-registry.cn-hangzhou.cr.aliyuncs.com
@@ -120,5 +135,7 @@ jobs:
       - name: Run e2e
         id: e2e
         shell: bash
+        env:
+          E2E_ENTERPRISE_IMAGE: ${{ steps.alicloud.outputs.available == 'true' && 'greptime-registry.cn-hangzhou.cr.aliyuncs.com/x7etk75s/greptimedb-enterprise:ee-9a1285fa7f-20261230-1798616289' || '' }}
         run: |
           make e2e
