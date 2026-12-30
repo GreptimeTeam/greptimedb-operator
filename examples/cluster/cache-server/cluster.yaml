@@ -1,0 +1,44 @@
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBCluster
+metadata:
+  name: cache-server
+spec:
+  base:
+    main:
+      # Cache server requires a GreptimeDB Enterprise image containing the `cache-server` subcommand.
+      image: greptime/greptimedb-enterprise:latest
+  frontend:
+    replicas: 1
+  meta:
+    replicas: 1
+    backendStorage:
+      etcd:
+        endpoints:
+          - "etcd.etcd-cluster.svc.cluster.local:2379"
+  datanode:
+    replicas: 2
+  cacheServer:
+    replicas: 2
+    availabilityZone: az-a
+    weight: 1
+    heartbeatInterval: 5s
+    storage:
+      fs:
+        storageSize: 128Gi
+        storageClassName: local-path
+        storageRetainPolicy: Retain
+    limits:
+      capacity: 64Gi
+      indexCapacity: 56Gi
+      maxStaging: 8Gi
+      maxObject: 6Gi
+      maxConcurrentReaders: 64
+      maxConcurrentWriters: 64
+      writeIdleTimeout: 30s
+  objectStorage:
+    s3:
+      bucket: greptimedb-bucket
+      region: ap-southeast-1
+      root: cache-server
+      endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
+      secretName: s3-credentials

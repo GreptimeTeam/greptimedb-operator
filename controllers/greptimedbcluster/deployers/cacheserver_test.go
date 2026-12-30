@@ -1,0 +1,376 @@
+// Copyright 2026 Greptime Team
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package deployers
+
+import (
+	"context"
+	"strings"
+	"testing"
+
+	monitoringv1 "github.com/prometheus-operator/prometheus-operator/pkg/apis/monitoring/v1"
+	appsv1 "k8s.io/api/apps/v1"
+	corev1 "k8s.io/api/core/v1"
+	k8serrors "k8s.io/apimachinery/pkg/api/errors"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/runtime"
+	clientgoscheme "k8s.io/client-go/kubernetes/scheme"
+	"k8s.io/utils/ptr"
+	"sigs.k8s.io/controller-runtime/pkg/client"
+	"sigs.k8s.io/controller-runtime/pkg/client/fake"
+
+	"github.com/GreptimeTeam/greptimedb-operator/apis/v1alpha1"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/common"
+	"github.com/GreptimeTeam/greptimedb-operator/controllers/constant"
+	"github.com/GreptimeTeam/greptimedb-operator/pkg/deployer"
+)
+
+func newTestCacheServerCluster() *v1alpha1.GreptimeDBCluster {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{
+			Name:      "test",
+			Namespace: "default",
+			UID:       "test-uid",
+		},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Base: &v1alpha1.PodTemplateSpec{
+				MainContainer: &v1alpha1.MainContainerSpec{
+					Image: "greptime/greptimedb-enterprise:latest",
+				},
+			},
+			Meta: &v1alpha1.MetaSpec{
+				RPCPort: 3002,
+			},
+			CacheServer: &v1alpha1.CacheServerSpec{
+				ComponentSpec: v1alpha1.ComponentSpec{
+					Replicas: ptr.To(int32(2)),
+				},
+				AvailabilityZone: "az-a",
+				Weight:           ptr.To(int32(2)),
+			},
+			PrometheusMonitor: &v1alpha1.PrometheusMonitorSpec{
+				Enabled: true,
+			},
+		},
+	}
+	_ = cluster.SetDefaults()
+	_ = cluster.MergeWithBaseTemplate()
+	_ = cluster.MergeWithGlobalLogging()
+	return cluster
+}
+
+func newTestScheme(t *testing.T) *runtime.Scheme {
+	t.Helper()
+	scheme := runtime.NewScheme()
+	if err := clientgoscheme.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := v1alpha1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	if err := monitoringv1.AddToScheme(scheme); err != nil {
+		t.Fatal(err)
+	}
+	return scheme
+}
+
+func TestCacheServerDisabledGeneratesNothing(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "test-uid"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			Base: &v1alpha1.PodTemplateSpec{
+				MainContainer: &v1alpha1.MainContainerSpec{Image: "greptime/greptimedb-enterprise:latest"},
+			},
+		},
+	}
+	_ = cluster.SetDefaults()
+	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: newTestScheme(t)}}
+	objects, err := d.Generate(cluster)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if len(objects) != 0 {
+		t.Fatalf("disabled cacheServer must generate no objects, got %d", len(objects))
+	}
+}
+
+func TestCacheServerGenerateObjects(t *testing.T) {
+	cluster := newTestCacheServerCluster()
+	scheme := newTestScheme(t)
+	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme}}
+
+	objects, err := d.Generate(cluster)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	if len(objects) != 4 {
+		t.Fatalf("expected 4 objects (ConfigMap, Service, StatefulSet, PodMonitor), got %d", len(objects))
+	}
+
+	var (
+		cm  *corev1.ConfigMap
+		svc *corev1.Service
+		sts *appsv1.StatefulSet
+		pm  *monitoringv1.PodMonitor
+	)
+	for _, obj := range objects {
+		switch o := obj.(type) {
+		case *corev1.ConfigMap:
+			cm = o
+		case *corev1.Service:
+			svc = o
+		case *appsv1.StatefulSet:
+			sts = o
+		case *monitoringv1.PodMonitor:
+			pm = o
+		default:
+			t.Fatalf("unexpected object type %T", obj)
+		}
+	}
+	if cm == nil || svc == nil || sts == nil || pm == nil {
+		t.Fatalf("missing object: cm=%v svc=%v sts=%v pm=%v", cm != nil, svc != nil, sts != nil, pm != nil)
+	}
+
+	resourceName := "test-cache-server"
+	if cm.Name != resourceName || svc.Name != resourceName || sts.Name != resourceName || pm.Name != resourceName {
+		t.Fatalf("unexpected resource names: %s %s %s %s", cm.Name, svc.Name, sts.Name, pm.Name)
+	}
+
+	cfg := cm.Data[constant.GreptimeDBConfigFileName]
+	for _, want := range []string{
+		`metasrv_addrs = ["test-meta.default:3002"]`,
+		`availability_zone = "az-a"`,
+		`weight = 2`,
+		`[grpc]`,
+		`bind_addr = "0.0.0.0:4001"`,
+		`[http]`,
+		`addr = "0.0.0.0:4002"`,
+		`[storage]`,
+		`root = "/data/greptimedb"`,
+	} {
+		if !strings.Contains(cfg, want) {
+			t.Errorf("config missing %q:\n%s", want, cfg)
+		}
+	}
+
+	if svc.Spec.ClusterIP != corev1.ClusterIPNone {
+		t.Errorf("service should be headless, got clusterIP %q", svc.Spec.ClusterIP)
+	}
+	if len(svc.Spec.Ports) != 2 || svc.Spec.Ports[0].Name != "rpc" || svc.Spec.Ports[1].Name != "http" {
+		t.Errorf("unexpected service ports: %+v", svc.Spec.Ports)
+	}
+
+	if sts.Spec.Replicas == nil || *sts.Spec.Replicas != 2 {
+		t.Errorf("replicas = %v, want 2", sts.Spec.Replicas)
+	}
+	if sts.Spec.ServiceName != resourceName || sts.Spec.PodManagementPolicy != appsv1.ParallelPodManagement {
+		t.Errorf("unexpected sts serviceName/podManagementPolicy: %s / %s", sts.Spec.ServiceName, sts.Spec.PodManagementPolicy)
+	}
+	if sts.Spec.VolumeClaimTemplates == nil || len(sts.Spec.VolumeClaimTemplates) != 1 {
+		t.Fatalf("expected one PVC claim template, got %+v", sts.Spec.VolumeClaimTemplates)
+	}
+	pvcTemplate := sts.Spec.VolumeClaimTemplates[0]
+	if pvcTemplate.Name != v1alpha1.DefaultCacheServerFileStorageName {
+		t.Errorf("PVC template name = %q", pvcTemplate.Name)
+	}
+	if got := pvcTemplate.Spec.Resources.Requests[corev1.ResourceStorage]; got.String() != v1alpha1.DefaultCacheServerFileStorageSize {
+		t.Errorf("PVC storage size = %s, want %s", got.String(), v1alpha1.DefaultCacheServerFileStorageSize)
+	}
+
+	tpl := sts.Spec.Template
+	if tpl.Annotations[deployer.ConfigHash] == "" {
+		t.Error("expected config hash annotation")
+	}
+	if len(tpl.Spec.Containers) == 0 {
+		t.Fatal("no main container")
+	}
+	main := tpl.Spec.Containers[constant.MainContainerIndex]
+	if main.Name != "cache-server" {
+		t.Errorf("main container name = %q", main.Name)
+	}
+	if main.Image != "greptime/greptimedb-enterprise:latest" {
+		t.Errorf("main container image = %q", main.Image)
+	}
+	if len(main.Args) < 3 || main.Args[0] != "cache-server" || main.Args[1] != "start" || main.Args[2] != "--config-file" {
+		t.Errorf("unexpected main args: %v", main.Args)
+	}
+	if len(main.Ports) != 2 || main.Ports[0].Name != "rpc" || main.Ports[0].ContainerPort != 4001 ||
+		main.Ports[1].Name != "http" || main.Ports[1].ContainerPort != 4002 {
+		t.Errorf("unexpected container ports: %+v", main.Ports)
+	}
+	if len(tpl.Spec.InitContainers) != 1 {
+		t.Fatalf("expected one init container, got %d", len(tpl.Spec.InitContainers))
+	}
+	init := tpl.Spec.InitContainers[0]
+	if init.Name != "initializer" || init.Image != v1alpha1.DefaultInitializerImage {
+		t.Errorf("unexpected initializer: name=%s image=%s", init.Name, init.Image)
+	}
+	args := strings.Join(init.Args, " ")
+	for _, want := range []string{"--component-kind cache-server", "--rpc-port 4001"} {
+		if !strings.Contains(args, want) {
+			t.Errorf("initializer args %q missing %q", args, want)
+		}
+	}
+	// Ensure the storage and config volumes are mounted in the main container.
+	mounts := map[string]string{}
+	for _, m := range main.VolumeMounts {
+		mounts[m.Name] = m.MountPath
+	}
+	if mounts[constant.ConfigVolumeName] != constant.GreptimeDBConfigDir {
+		t.Errorf("config mount missing: %+v", mounts)
+	}
+	if mounts[v1alpha1.DefaultCacheServerFileStorageName] != v1alpha1.DefaultCacheServerFileStorageMountPath {
+		t.Errorf("cache storage mount missing: %+v", mounts)
+	}
+	if len(tpl.Spec.Volumes) == 0 {
+		t.Error("expected pod volumes")
+	}
+}
+
+func TestCacheServerUseEmptyDirSkipsPVC(t *testing.T) {
+	cluster := newTestCacheServerCluster()
+	cluster.Spec.PrometheusMonitor = nil
+	cluster.Spec.CacheServer.Storage = &v1alpha1.CacheServerStorageSpec{
+		FileStorage: &v1alpha1.FileStorage{
+			Name:        "cache-data",
+			UseEmptyDir: ptr.To(true),
+			StorageSize: "20Gi",
+			MountPath:   "/cache",
+		},
+	}
+	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: newTestScheme(t)}}
+	objects, err := d.Generate(cluster)
+	if err != nil {
+		t.Fatalf("Generate() error = %v", err)
+	}
+	var sts *appsv1.StatefulSet
+	for _, obj := range objects {
+		if s, ok := obj.(*appsv1.StatefulSet); ok {
+			sts = s
+		}
+	}
+	if sts == nil {
+		t.Fatal("no statefulset generated")
+	}
+	if len(sts.Spec.VolumeClaimTemplates) != 0 {
+		t.Fatalf("useEmptyDir should not create PVC templates, got %+v", sts.Spec.VolumeClaimTemplates)
+	}
+	main := sts.Spec.Template.Spec.Containers[constant.MainContainerIndex]
+	foundMount := false
+	for _, m := range main.VolumeMounts {
+		if m.Name == "cache-data" && m.MountPath == "/cache" {
+			foundMount = true
+		}
+	}
+	if !foundMount {
+		t.Errorf("cache-data mount not found: %+v", main.VolumeMounts)
+	}
+	foundEmptyDir := false
+	for _, v := range sts.Spec.Template.Spec.Volumes {
+		if v.Name == "cache-data" && v.EmptyDir != nil && v.EmptyDir.SizeLimit != nil && v.EmptyDir.SizeLimit.String() == "20Gi" {
+			foundEmptyDir = true
+		}
+	}
+	if !foundEmptyDir {
+		t.Errorf("cache-data emptyDir volume not found: %+v", sts.Spec.Template.Spec.Volumes)
+	}
+}
+
+func TestCacheServerCleanUpRetainPolicy(t *testing.T) {
+	newCluster := func(policy v1alpha1.StorageRetainPolicyType) *v1alpha1.GreptimeDBCluster {
+		return &v1alpha1.GreptimeDBCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+			Spec: v1alpha1.GreptimeDBClusterSpec{
+				CacheServer: &v1alpha1.CacheServerSpec{
+					Storage: &v1alpha1.CacheServerStorageSpec{
+						FileStorage: &v1alpha1.FileStorage{
+							Name:                v1alpha1.DefaultCacheServerFileStorageName,
+							StorageSize:         v1alpha1.DefaultCacheServerFileStorageSize,
+							MountPath:           v1alpha1.DefaultCacheServerFileStorageMountPath,
+							StorageRetainPolicy: policy,
+						},
+					},
+				},
+			},
+		}
+	}
+
+	makePVC := func(name string) *corev1.PersistentVolumeClaim {
+		return &corev1.PersistentVolumeClaim{
+			ObjectMeta: metav1.ObjectMeta{
+				Name:      name,
+				Namespace: "default",
+				Labels: map[string]string{
+					constant.GreptimeDBComponentName: "test-cache-server",
+					common.FileStorageTypeLabelKey:   string(common.FileStorageTypeCacheServer),
+				},
+			},
+		}
+	}
+
+	t.Run("Retain", func(t *testing.T) {
+		scheme := newTestScheme(t)
+		pvc := makePVC("cache-server-test-cache-server-0")
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
+		d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: cl}}
+		if err := d.CleanUp(context.Background(), newCluster(v1alpha1.StorageRetainPolicyTypeRetain)); err != nil {
+			t.Fatalf("CleanUp() error = %v", err)
+		}
+		got := new(corev1.PersistentVolumeClaim)
+		if err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: pvc.Name}, got); err != nil {
+			t.Fatalf("PVC should be retained: %v", err)
+		}
+	})
+
+	t.Run("Delete", func(t *testing.T) {
+		scheme := newTestScheme(t)
+		pvc := makePVC("cache-server-test-cache-server-0")
+		cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(pvc).Build()
+		d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: cl}}
+		if err := d.CleanUp(context.Background(), newCluster(v1alpha1.StorageRetainPolicyTypeDelete)); err != nil {
+			t.Fatalf("CleanUp() error = %v", err)
+		}
+		got := new(corev1.PersistentVolumeClaim)
+		err := cl.Get(context.Background(), client.ObjectKey{Namespace: "default", Name: pvc.Name}, got)
+		if !k8serrors.IsNotFound(err) {
+			t.Fatalf("PVC should be deleted, got error: %v", err)
+		}
+	})
+}
+
+func TestCacheServerDisableRemovesResources(t *testing.T) {
+	scheme := newTestScheme(t)
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default", UID: "test-uid"},
+		Spec:       v1alpha1.GreptimeDBClusterSpec{},
+	}
+	resourceName := "test-cache-server"
+	existing := []client.Object{
+		&appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
+		&corev1.Service{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
+		&corev1.ConfigMap{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
+		&monitoringv1.PodMonitor{ObjectMeta: metav1.ObjectMeta{Name: resourceName, Namespace: "default"}},
+	}
+	cl := fake.NewClientBuilder().WithScheme(scheme).WithObjects(existing...).Build()
+	d := &CacheServerDeployer{CommonDeployer: &CommonDeployer{Scheme: scheme, Client: cl}}
+	if err := d.Sync(context.Background(), cluster, d); err != nil {
+		t.Fatalf("Sync() error = %v", err)
+	}
+	for _, obj := range existing {
+		err := cl.Get(context.Background(), client.ObjectKeyFromObject(obj), obj)
+		if !k8serrors.IsNotFound(err) {
+			t.Fatalf("%T %s should be deleted, got error: %v", obj, obj.GetName(), err)
+		}
+	}
+}

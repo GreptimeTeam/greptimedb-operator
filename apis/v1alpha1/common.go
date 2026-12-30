@@ -67,6 +67,9 @@ const (
 	// FlownodeRoleKind is the flownode role.
 	FlownodeRoleKind RoleKind = "flownode"
 
+	// CacheServerRoleKind is the cache server role.
+	CacheServerRoleKind RoleKind = "cache-server"
+
 	// StandaloneRoleKind is the standalone role.
 	StandaloneRoleKind RoleKind = "standalone"
 )

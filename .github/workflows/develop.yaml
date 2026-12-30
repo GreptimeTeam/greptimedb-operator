@@ -110,6 +110,13 @@ jobs:
         with:
           go-version: ${{ env.GO_VERSION }}
 
+      - name: Login to AliCloud Container Registry
+        uses: docker/login-action@v3
+        with:
+          registry: greptime-registry.cn-hangzhou.cr.aliyuncs.com
+          username: ${{ secrets.ALICLOUD_USERNAME }}
+          password: ${{ secrets.ALICLOUD_PASSWORD }}
+
       - name: Run e2e
         id: e2e
         shell: bash

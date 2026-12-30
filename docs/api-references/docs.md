@@ -74,6 +74,92 @@ _Appears in:_
 | `postgresql` _[PostgreSQLStorage](#postgresqlstorage)_ | PostgreSQLStorage is the specification for PostgreSQL storage for meta. |  |  |
 
 
+#### CacheServerLimitsSpec
+
+
+
+CacheServerLimitsSpec configures local disk capacity and concurrent I/O limits
+for the cache server.
+
+
+
+_Appears in:_
+- [CacheServerSpec](#cacheserverspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `capacity` _string_ | Capacity is the total cache directory budget, including published files,<br />evicted files still being read, and staging data. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
+| `indexCapacity` _string_ | IndexCapacity is the upper bound of indexed cache file bytes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
+| `maxStaging` _string_ | MaxStaging is the shared staging limit for all in-progress writes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
+| `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
+| `maxConcurrentReaders` _integer_ | MaxConcurrentReaders is the maximum number of concurrent reads. |  | Minimum: 1 <br /> |
+| `maxConcurrentWriters` _integer_ | MaxConcurrentWriters is the maximum number of concurrent writes. |  | Minimum: 1 <br /> |
+| `writeIdleTimeout` _string_ | WriteIdleTimeout is the maximum wait time for the next write frame. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+
+
+#### CacheServerSpec
+
+
+
+CacheServerSpec is the specification for the enterprise cache server component.
+It is optional and disabled by default. When omitted, no cache server resources
+are created.
+
+
+
+_Appears in:_
+- [GreptimeDBClusterSpec](#greptimedbclusterspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `replicas` _integer_ | The number of replicas of the components. |  | Minimum: 0 <br /> |
+| `config` _string_ | The content of the configuration file of the component in TOML format. |  |  |
+| `template` _[PodTemplateSpec](#podtemplatespec)_ | Template defines the pod template for the component, if not specified, the pod template will use the default value. |  |  |
+| `logging` _[LoggingSpec](#loggingspec)_ | Logging defines the logging configuration for the component. |  |  |
+| `tracing` _[TracingSpec](#tracingspec)_ | Tracing defines the tracing configuration for the component. |  |  |
+| `rpcPort` _integer_ | RPCPort is the cache server gRPC port. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
+| `httpPort` _integer_ | HTTPPort is the cache server HTTP port for /health and /metrics. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
+| `availabilityZone` _string_ | AvailabilityZone is the cache availability zone. It is case-sensitive and<br />must not contain leading or trailing whitespace. |  |  |
+| `weight` _integer_ | Weight is the relative routing weight registered to metasrv. It must be a<br />positive integer. |  | Minimum: 1 <br /> |
+| `heartbeatInterval` _string_ | HeartbeatInterval controls the initial heartbeat interval to metasrv. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `limits` _[CacheServerLimitsSpec](#cacheserverlimitsspec)_ | Limits configures local disk capacity and concurrent I/O limits. |  |  |
+| `storage` _[CacheServerStorageSpec](#cacheserverstoragespec)_ | Storage configures the local cache directory PVC. |  |  |
+| `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration. |  |  |
+
+
+#### CacheServerStatus
+
+
+
+CacheServerStatus is the status of cache server node.
+
+
+
+_Appears in:_
+- [GreptimeDBClusterStatus](#greptimedbclusterstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `replicas` _integer_ | Replicas is the number of replicas of the cache server. |  |  |
+| `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the cache server. |  |  |
+
+
+#### CacheServerStorageSpec
+
+
+
+CacheServerStorageSpec configures the local cache directory of the cache server.
+
+
+
+_Appears in:_
+- [CacheServerSpec](#cacheserverspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the cache server PVC. The mount path is also used as<br />storage.root. If useEmptyDir is true, no PVC is created and cache data is<br />lost on pod restart. |  |  |
+
+
 #### CacheStorage
 
 
@@ -100,6 +186,7 @@ ComponentSpec is the common specification for all components(`frontend`/`meta`/`
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
 - [FrontendSpec](#frontendspec)
@@ -320,6 +407,7 @@ FileStorage defines the file storage specification. It is used to generate the P
 
 
 _Appears in:_
+- [CacheServerStorageSpec](#cacheserverstoragespec)
 - [CacheStorage](#cachestorage)
 - [DatanodeStorageSpec](#datanodestoragespec)
 - [RaftEngineWAL](#raftenginewal)
@@ -507,6 +595,7 @@ _Appears in:_
 | `datanode` _[DatanodeSpec](#datanodespec)_ | Datanode is the specification of datanode node. |  |  |
 | `datanodeGroups` _[DatanodeSpec](#datanodespec) array_ | DatanodeGroups is a group of datanode statefulsets. |  |  |
 | `flownode` _[FlownodeSpec](#flownodespec)_ | Flownode is the specification of flownode node. |  |  |
+| `cacheServer` _[CacheServerSpec](#cacheserverspec)_ | CacheServer is the specification of the enterprise cache server component.<br />It is optional and disabled by default; when omitted no cache server<br />resources are created. Configuring it requires spec.objectStorage. |  |  |
 | `frontendGroups` _[FrontendSpec](#frontendspec) array_ | FrontendGroups is groups of frontend node. |  |  |
 | `httpPort` _integer_ | HTTPPort is the HTTP port of the greptimedb cluster. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `rpcPort` _integer_ | RPCPort is the RPC port of the greptimedb cluster. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
@@ -755,6 +844,7 @@ LoggingSpec defines the logging configuration for the component.
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [ComponentSpec](#componentspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
@@ -1033,6 +1123,7 @@ PodTemplateSpec defines the template for a pod of cluster.
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [ComponentSpec](#componentspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
@@ -1314,6 +1405,7 @@ TracingSpec defines the tracing configuration for the component.
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [ComponentSpec](#componentspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)

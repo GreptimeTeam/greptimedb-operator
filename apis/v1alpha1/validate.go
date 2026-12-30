@@ -17,10 +17,13 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"strings"
+	"time"
 
 	"github.com/pelletier/go-toml"
 	corev1 "k8s.io/api/core/v1"
 	apiextensionsv1 "k8s.io/apiextensions-apiserver/pkg/apis/apiextensions/v1"
+	"k8s.io/apimachinery/pkg/api/resource"
 	"k8s.io/apimachinery/pkg/types"
 	"sigs.k8s.io/controller-runtime/pkg/client"
 )
@@ -57,6 +60,12 @@ func (in *GreptimeDBCluster) Validate() error {
 
 	if in.GetFlownode() != nil {
 		if err := in.validateFlownode(); err != nil {
+			return err
+		}
+	}
+
+	if in.GetCacheServer() != nil {
+		if err := in.validateCacheServer(); err != nil {
 			return err
 		}
 	}
@@ -241,6 +250,166 @@ func (in *GreptimeDBCluster) validateFlownode() error {
 	if err := validateTomlConfig(in.GetFlownode().GetConfig()); err != nil {
 		return fmt.Errorf("invalid flownode toml config: '%v'", err)
 	}
+	return nil
+}
+
+func validatePositiveDuration(name, value string) error {
+	if value == "" {
+		return nil
+	}
+	d, err := time.ParseDuration(value)
+	if err != nil {
+		return fmt.Errorf("%s is not a valid duration: %v", name, err)
+	}
+	if d <= 0 {
+		return fmt.Errorf("%s must be greater than zero", name)
+	}
+	return nil
+}
+
+func validatePositiveQuantity(name, value string) (resource.Quantity, error) {
+	if value == "" {
+		return resource.Quantity{}, fmt.Errorf("%s must not be empty", name)
+	}
+	q, err := resource.ParseQuantity(value)
+	if err != nil {
+		return resource.Quantity{}, fmt.Errorf("%s is not a valid quantity: %v", name, err)
+	}
+	if q.Sign() <= 0 {
+		return resource.Quantity{}, fmt.Errorf("%s must be greater than zero", name)
+	}
+	return q, nil
+}
+
+func validateCacheServerTomlConfig(input string) error {
+	if len(input) == 0 {
+		return nil
+	}
+	data := make(map[string]interface{})
+	if err := toml.Unmarshal([]byte(input), &data); err != nil {
+		return err
+	}
+	if grpc, ok := data["grpc"].(map[string]interface{}); ok {
+		if _, ok := grpc["tls"]; ok {
+			return fmt.Errorf("grpc.tls is not supported by cache server")
+		}
+	}
+	return nil
+}
+
+func (in *GreptimeDBCluster) validateCacheServer() error {
+	spec := in.GetCacheServer()
+	if spec == nil {
+		return nil
+	}
+
+	// Cache server is an enterprise remote cache for object storage reads. It
+	// only makes sense (and is only supported) when object storage is enabled.
+	if !in.hasObjectStorage() {
+		return fmt.Errorf("cacheServer requires object storage (spec.objectStorage) to be configured")
+	}
+
+	if err := validateCacheServerTomlConfig(spec.GetConfig()); err != nil {
+		return fmt.Errorf("invalid cacheServer toml config: '%v'", err)
+	}
+
+	if strings.TrimSpace(spec.AvailabilityZone) != spec.AvailabilityZone {
+		return fmt.Errorf("cacheServer.availabilityZone must not have leading or trailing whitespace")
+	}
+
+	if spec.Weight != nil && *spec.Weight <= 0 {
+		return fmt.Errorf("cacheServer.weight must be greater than zero")
+	}
+
+	if err := validatePositiveDuration("cacheServer.heartbeatInterval", spec.HeartbeatInterval); err != nil {
+		return err
+	}
+
+	if spec.RPCPort < 0 || spec.RPCPort > 65535 {
+		return fmt.Errorf("cacheServer.rpcPort must be between 0 and 65535")
+	}
+	if spec.HTTPPort < 0 || spec.HTTPPort > 65535 {
+		return fmt.Errorf("cacheServer.httpPort must be between 0 and 65535")
+	}
+
+	limits := spec.Limits
+	if limits == nil {
+		limits = &CacheServerLimitsSpec{}
+	}
+	capacityRaw := limits.Capacity
+	if capacityRaw == "" {
+		capacityRaw = DefaultCacheServerCapacity
+	}
+	indexRaw := limits.IndexCapacity
+	if indexRaw == "" {
+		indexRaw = DefaultCacheServerIndexCapacity
+	}
+	stagingRaw := limits.MaxStaging
+	if stagingRaw == "" {
+		stagingRaw = DefaultCacheServerMaxStaging
+	}
+	maxObjectRaw := limits.MaxObject
+	if maxObjectRaw == "" {
+		maxObjectRaw = DefaultCacheServerMaxObject
+	}
+
+	capacity, err := validatePositiveQuantity("cacheServer.limits.capacity", capacityRaw)
+	if err != nil {
+		return err
+	}
+	indexCapacity, err := validatePositiveQuantity("cacheServer.limits.indexCapacity", indexRaw)
+	if err != nil {
+		return err
+	}
+	maxStaging, err := validatePositiveQuantity("cacheServer.limits.maxStaging", stagingRaw)
+	if err != nil {
+		return err
+	}
+	maxObject, err := validatePositiveQuantity("cacheServer.limits.maxObject", maxObjectRaw)
+	if err != nil {
+		return err
+	}
+
+	indexAndStaging := indexCapacity.DeepCopy()
+	indexAndStaging.Add(maxStaging)
+	if indexAndStaging.Cmp(capacity) > 0 {
+		return fmt.Errorf("cacheServer.limits.indexCapacity + maxStaging must be less than or equal to capacity")
+	}
+	minBudget := indexCapacity
+	if maxStaging.Cmp(minBudget) < 0 {
+		minBudget = maxStaging
+	}
+	if maxObject.Cmp(minBudget) > 0 {
+		return fmt.Errorf("cacheServer.limits.maxObject must be less than or equal to min(indexCapacity, maxStaging)")
+	}
+
+	if limits.MaxConcurrentReaders != nil && *limits.MaxConcurrentReaders <= 0 {
+		return fmt.Errorf("cacheServer.limits.maxConcurrentReaders must be greater than zero")
+	}
+	if limits.MaxConcurrentWriters != nil && *limits.MaxConcurrentWriters <= 0 {
+		return fmt.Errorf("cacheServer.limits.maxConcurrentWriters must be greater than zero")
+	}
+	if err := validatePositiveDuration("cacheServer.limits.writeIdleTimeout", limits.WriteIdleTimeout); err != nil {
+		return err
+	}
+
+	if fs := spec.GetFileStorage(); fs != nil {
+		if fs.IsUseEmptyDir() && fs.GetStorageClassName() != nil {
+			return fmt.Errorf("cannot set storageClassName when useEmptyDir is true")
+		}
+		size := fs.GetSize()
+		if size == "" {
+			size = DefaultCacheServerFileStorageSize
+		}
+		if _, err := validatePositiveQuantity("cacheServer.storage.fs.storageSize", size); err != nil {
+			return err
+		}
+		policy := fs.GetPolicy()
+		if policy != "" && policy != StorageRetainPolicyTypeRetain && policy != StorageRetainPolicyTypeDelete {
+			return fmt.Errorf("cacheServer.storage.fs.storageRetainPolicy must be Retain or Delete")
+		}
+	}
+
 	return nil
 }
 

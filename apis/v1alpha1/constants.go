@@ -106,6 +106,51 @@ const (
 
 	// DefaultMonitoringTTL is the default retention time for monitoring data.
 	DefaultMonitoringTTL = "30d"
+
+	// DefaultCacheServerRPCPort is the default gRPC port for the cache server.
+	DefaultCacheServerRPCPort int32 = 4001
+
+	// DefaultCacheServerHTTPPort is the default HTTP port for the cache server.
+	DefaultCacheServerHTTPPort int32 = 4002
+
+	// DefaultCacheServerAvailabilityZone is the default availability zone for the cache server.
+	DefaultCacheServerAvailabilityZone = ""
+
+	// DefaultCacheServerWeight is the default routing weight for the cache server.
+	DefaultCacheServerWeight int32 = 1
+
+	// DefaultCacheServerHeartbeatInterval is the default heartbeat interval for the cache server.
+	DefaultCacheServerHeartbeatInterval = "5s"
+
+	// DefaultCacheServerCapacity is the default total capacity budget for the cache server.
+	DefaultCacheServerCapacity = "64Gi"
+
+	// DefaultCacheServerIndexCapacity is the default index capacity for the cache server.
+	DefaultCacheServerIndexCapacity = "56Gi"
+
+	// DefaultCacheServerMaxStaging is the default max staging capacity for the cache server.
+	DefaultCacheServerMaxStaging = "8Gi"
+
+	// DefaultCacheServerMaxObject is the default max object size for the cache server.
+	DefaultCacheServerMaxObject = "6Gi"
+
+	// DefaultCacheServerMaxConcurrentReaders is the default max concurrent readers for the cache server.
+	DefaultCacheServerMaxConcurrentReaders int32 = 64
+
+	// DefaultCacheServerMaxConcurrentWriters is the default max concurrent writers for the cache server.
+	DefaultCacheServerMaxConcurrentWriters int32 = 64
+
+	// DefaultCacheServerWriteIdleTimeout is the default write idle timeout for the cache server.
+	DefaultCacheServerWriteIdleTimeout = "30s"
+
+	// DefaultCacheServerFileStorageName is the default file storage name for the cache server.
+	DefaultCacheServerFileStorageName = "cache-server"
+
+	// DefaultCacheServerFileStorageSize is the default file storage size for the cache server.
+	DefaultCacheServerFileStorageSize = "128Gi"
+
+	// DefaultCacheServerFileStorageMountPath is the default file storage mount path for the cache server.
+	DefaultCacheServerFileStorageMountPath = DefaultDataHome
 )
 
 // The following constants are the constant configuration for the GreptimeDBCluster and GreptimeDBStandalone.

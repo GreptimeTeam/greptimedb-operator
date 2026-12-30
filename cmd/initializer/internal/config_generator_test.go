@@ -361,3 +361,92 @@ func TestFlownodeConfigGeneratorWithStartNodeID(t *testing.T) {
 		t.Fatalf("nodeID is not equal, want: '%d', got: '%d'", expectedNodeID, nodeID)
 	}
 }
+
+func TestCacheServerConfigGenerator(t *testing.T) {
+	file, err := os.CreateTemp("", "config-*.toml")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer file.Close()
+
+	opts := &Options{
+		ConfigPath:     file.Name(),
+		InitConfigPath: "testdata/cache-server-config.toml",
+		Namespace:      testClusterNamespace,
+		RoleKind:       string(v1alpha1.CacheServerRoleKind),
+		RPCPort:        testRPCPort,
+	}
+
+	t.Setenv(deployer.EnvPodIP, testPodIP)
+	t.Setenv(deployer.EnvPodName, "testcluster-cache-server-1")
+
+	cg := NewConfigGenerator(opts, func() (string, error) { return "testcluster-cache-server-1", nil })
+	if err = cg.Generate(); err != nil {
+		t.Fatal(err)
+	}
+
+	tomlData, err := os.ReadFile(opts.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := toml.Load(string(tomlData))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	wantBind := common.GetBindAddress(false, testRPCPort)
+	if got := tree.Get("grpc.bind_addr"); got != wantBind {
+		t.Fatalf("grpc.bind_addr = %#v, want %q", got, wantBind)
+	}
+	wantServer := fmt.Sprintf("%s:%d", testPodIP, testRPCPort)
+	if got := tree.Get("grpc.server_addr"); got != wantServer {
+		t.Fatalf("grpc.server_addr = %#v, want %q", got, wantServer)
+	}
+	if got := tree.Get("storage.root"); got != "/data/greptimedb" {
+		t.Fatalf("storage.root = %#v", got)
+	}
+	if got := tree.Get("weight"); got != int64(2) {
+		t.Fatalf("weight = %#v, want 2", got)
+	}
+}
+
+func TestCacheServerConfigGeneratorIPv6(t *testing.T) {
+	file, err := os.CreateTemp("", "config-*.toml")
+	if err != nil {
+		log.Fatal(err)
+	}
+	defer file.Close()
+
+	opts := &Options{
+		ConfigPath:     file.Name(),
+		InitConfigPath: "testdata/cache-server-config.toml",
+		Namespace:      testClusterNamespace,
+		RoleKind:       string(v1alpha1.CacheServerRoleKind),
+		RPCPort:        testRPCPort,
+	}
+
+	const podIPv6 = "2001:db8::1"
+	t.Setenv(deployer.EnvPodIP, podIPv6)
+	t.Setenv(deployer.EnvEnableIPv6, "true")
+
+	cg := NewConfigGenerator(opts, func() (string, error) { return "testcluster-cache-server-1", nil })
+	if err = cg.Generate(); err != nil {
+		t.Fatal(err)
+	}
+
+	tomlData, err := os.ReadFile(opts.ConfigPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := toml.Load(string(tomlData))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if got := tree.Get("grpc.bind_addr"); got != common.GetBindAddress(true, testRPCPort) {
+		t.Fatalf("grpc.bind_addr = %#v", got)
+	}
+	if got := tree.Get("grpc.server_addr"); got != common.GetServerAddress(true, podIPv6, testRPCPort) {
+		t.Fatalf("grpc.server_addr = %#v", got)
+	}
+}

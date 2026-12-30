@@ -1,0 +1,27 @@
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBCluster
+metadata:
+  name: audit-logs
+spec:
+  base:
+    main:
+      # Audit logs require a GreptimeDB Enterprise image.
+      image: greptime/greptimedb-enterprise:latest
+  frontend:
+    replicas: 1
+    auditLog:
+      enabled: true
+      dir: /data/greptimedb/audit-logs
+      sources: all
+      classes: ddl,admin
+      commands: all
+      objectTypes: all
+      maxLogFiles: 30
+  meta:
+    replicas: 1
+    backendStorage:
+      etcd:
+        endpoints:
+          - "etcd.etcd-cluster.svc.cluster.local:2379"
+  datanode:
+    replicas: 1

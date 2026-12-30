@@ -678,6 +678,148 @@ func (in *FlownodeSpec) GetStartNodeID() *int32 {
 	return nil
 }
 
+// CacheServerLimitsSpec configures local disk capacity and concurrent I/O limits
+// for the cache server.
+type CacheServerLimitsSpec struct {
+	// Capacity is the total cache directory budget, including published files,
+	// evicted files still being read, and staging data.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$`
+	Capacity string `json:"capacity,omitempty"`
+
+	// IndexCapacity is the upper bound of indexed cache file bytes.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$`
+	IndexCapacity string `json:"indexCapacity,omitempty"`
+
+	// MaxStaging is the shared staging limit for all in-progress writes.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$`
+	MaxStaging string `json:"maxStaging,omitempty"`
+
+	// MaxObject is the maximum size of a single cached object.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$`
+	MaxObject string `json:"maxObject,omitempty"`
+
+	// MaxConcurrentReaders is the maximum number of concurrent reads.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxConcurrentReaders *int32 `json:"maxConcurrentReaders,omitempty"`
+
+	// MaxConcurrentWriters is the maximum number of concurrent writes.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxConcurrentWriters *int32 `json:"maxConcurrentWriters,omitempty"`
+
+	// WriteIdleTimeout is the maximum wait time for the next write frame.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	WriteIdleTimeout string `json:"writeIdleTimeout,omitempty"`
+}
+
+// CacheServerStorageSpec configures the local cache directory of the cache server.
+type CacheServerStorageSpec struct {
+	// FileStorage configures the cache server PVC. The mount path is also used as
+	// storage.root. If useEmptyDir is true, no PVC is created and cache data is
+	// lost on pod restart.
+	// +optional
+	FileStorage *FileStorage `json:"fs,omitempty"`
+}
+
+// CacheServerSpec is the specification for the enterprise cache server component.
+// It is optional and disabled by default. When omitted, no cache server resources
+// are created.
+type CacheServerSpec struct {
+	ComponentSpec `json:",inline"`
+
+	// RPCPort is the cache server gRPC port.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	RPCPort int32 `json:"rpcPort,omitempty"`
+
+	// HTTPPort is the cache server HTTP port for /health and /metrics.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	HTTPPort int32 `json:"httpPort,omitempty"`
+
+	// AvailabilityZone is the cache availability zone. It is case-sensitive and
+	// must not contain leading or trailing whitespace.
+	// +optional
+	AvailabilityZone string `json:"availabilityZone,omitempty"`
+
+	// Weight is the relative routing weight registered to metasrv. It must be a
+	// positive integer.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	Weight *int32 `json:"weight,omitempty"`
+
+	// HeartbeatInterval controls the initial heartbeat interval to metasrv.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	HeartbeatInterval string `json:"heartbeatInterval,omitempty"`
+
+	// Limits configures local disk capacity and concurrent I/O limits.
+	// +optional
+	Limits *CacheServerLimitsSpec `json:"limits,omitempty"`
+
+	// Storage configures the local cache directory PVC.
+	// +optional
+	Storage *CacheServerStorageSpec `json:"storage,omitempty"`
+
+	// RollingUpdate is the StatefulSet rolling update configuration.
+	// +optional
+	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
+}
+
+var _ RoleSpec = &CacheServerSpec{}
+
+// GetRoleKind returns the role kind.
+func (in *CacheServerSpec) GetRoleKind() RoleKind {
+	return CacheServerRoleKind
+}
+
+func (in *CacheServerSpec) GetName() string {
+	return ""
+}
+
+func (in *CacheServerSpec) GetReplicas() *int32 {
+	if in != nil && in.Replicas != nil {
+		return in.Replicas
+	}
+	return nil
+}
+
+func (in *CacheServerSpec) GetConfig() string {
+	if in != nil {
+		return in.Config
+	}
+	return ""
+}
+
+func (in *CacheServerSpec) GetLogging() *LoggingSpec {
+	if in != nil {
+		return in.Logging
+	}
+	return nil
+}
+
+func (in *CacheServerSpec) GetTracing() *TracingSpec {
+	if in != nil {
+		return in.Tracing
+	}
+	return nil
+}
+
+func (in *CacheServerSpec) GetFileStorage() *FileStorage {
+	if in != nil && in.Storage != nil {
+		return in.Storage.FileStorage
+	}
+	return nil
+}
+
 // InitializerSpec is the init container to set up components configurations before running the container.
 type InitializerSpec struct {
 	// The image of the initializer.
@@ -710,6 +852,12 @@ type GreptimeDBClusterSpec struct {
 	// Flownode is the specification of flownode node.
 	// +optional
 	Flownode *FlownodeSpec `json:"flownode,omitempty"`
+
+	// CacheServer is the specification of the enterprise cache server component.
+	// It is optional and disabled by default; when omitted no cache server
+	// resources are created. Configuring it requires spec.objectStorage.
+	// +optional
+	CacheServer *CacheServerSpec `json:"cacheServer,omitempty"`
 
 	// FrontendGroups is groups of frontend node.
 	// +optional
@@ -953,6 +1101,13 @@ func (in *GreptimeDBCluster) GetFlownode() *FlownodeSpec {
 	return in.Spec.Flownode
 }
 
+func (in *GreptimeDBCluster) GetCacheServer() *CacheServerSpec {
+	if in != nil {
+		return in.Spec.CacheServer
+	}
+	return nil
+}
+
 func (in *GreptimeDBCluster) GetWALProvider() *WALProviderSpec {
 	if in != nil {
 		return in.Spec.WALProvider
@@ -1007,6 +1162,10 @@ func (in *GreptimeDBCluster) getAllLoggingSpecs() []*LoggingSpec {
 	}
 
 	if logging := in.GetFlownode().GetLogging(); logging != nil {
+		specs = append(specs, logging)
+	}
+
+	if logging := in.GetCacheServer().GetLogging(); logging != nil {
 		specs = append(specs, logging)
 	}
 
@@ -1082,6 +1241,10 @@ type GreptimeDBClusterStatus struct {
 	// Flownode is the status of flownode node.
 	// +optional
 	Flownode FlownodeStatus `json:"flownode,omitempty"`
+
+	// CacheServer is the status of cache server node.
+	// +optional
+	CacheServer CacheServerStatus `json:"cacheServer,omitempty"`
 
 	// The status of the monitoring service.
 	// +optional
@@ -1234,6 +1397,15 @@ type FlownodeStatus struct {
 	Replicas int32 `json:"replicas"`
 
 	// ReadyReplicas is the number of ready replicas of the flownode.
+	ReadyReplicas int32 `json:"readyReplicas"`
+}
+
+// CacheServerStatus is the status of cache server node.
+type CacheServerStatus struct {
+	// Replicas is the number of replicas of the cache server.
+	Replicas int32 `json:"replicas"`
+
+	// ReadyReplicas is the number of ready replicas of the cache server.
 	ReadyReplicas int32 `json:"readyReplicas"`
 }
 

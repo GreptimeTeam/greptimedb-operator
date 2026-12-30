@@ -60,6 +60,8 @@ func NewFromRoleKind(kind v1alpha1.RoleKind) (Config, error) {
 		return &FrontendConfig{}, nil
 	case v1alpha1.FlownodeRoleKind:
 		return &FlownodeConfig{}, nil
+	case v1alpha1.CacheServerRoleKind:
+		return &CacheServerConfig{}, nil
 	case v1alpha1.StandaloneRoleKind:
 		return &StandaloneConfig{}, nil
 	default:

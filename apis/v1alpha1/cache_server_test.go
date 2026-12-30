@@ -1,0 +1,232 @@
+// Copyright 2026 Greptime Team
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+// http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+package v1alpha1
+
+import (
+	"testing"
+
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/utils/ptr"
+)
+
+func TestCacheServerDisabledByDefault(t *testing.T) {
+	cluster := &GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		Spec: GreptimeDBClusterSpec{
+			Base: &PodTemplateSpec{
+				MainContainer: &MainContainerSpec{Image: "greptime/greptimedb:latest"},
+			},
+		},
+	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatalf("SetDefaults() error = %v", err)
+	}
+	if cluster.Spec.CacheServer != nil {
+		t.Fatalf("cacheServer must stay nil by default, got %+v", cluster.Spec.CacheServer)
+	}
+}
+
+func TestCacheServerSetDefaults(t *testing.T) {
+	cluster := &GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		Spec: GreptimeDBClusterSpec{
+			Base: &PodTemplateSpec{
+				MainContainer: &MainContainerSpec{Image: "greptime/greptimedb-enterprise:latest"},
+			},
+			CacheServer: &CacheServerSpec{
+				ComponentSpec: ComponentSpec{
+					Replicas: ptr.To(int32(2)),
+				},
+				AvailabilityZone: "az-a",
+				Limits: &CacheServerLimitsSpec{
+					Capacity: "128Gi",
+				},
+				Storage: &CacheServerStorageSpec{
+					FileStorage: &FileStorage{
+						StorageClassName: ptr.To("local-path"),
+					},
+				},
+			},
+		},
+	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatalf("SetDefaults() error = %v", err)
+	}
+	cs := cluster.Spec.CacheServer
+	if cs == nil {
+		t.Fatal("cacheServer should be defaulted")
+	}
+	if *cs.Replicas != 2 {
+		t.Fatalf("replicas = %d, want 2", *cs.Replicas)
+	}
+	if cs.RPCPort != DefaultCacheServerRPCPort || cs.HTTPPort != DefaultCacheServerHTTPPort {
+		t.Fatalf("ports = %d/%d, want %d/%d", cs.RPCPort, cs.HTTPPort, DefaultCacheServerRPCPort, DefaultCacheServerHTTPPort)
+	}
+	if cs.AvailabilityZone != "az-a" {
+		t.Fatalf("availabilityZone = %q, want az-a", cs.AvailabilityZone)
+	}
+	if cs.Weight == nil || *cs.Weight != DefaultCacheServerWeight {
+		t.Fatalf("weight = %v, want %d", cs.Weight, DefaultCacheServerWeight)
+	}
+	if cs.HeartbeatInterval != DefaultCacheServerHeartbeatInterval {
+		t.Fatalf("heartbeatInterval = %q, want %q", cs.HeartbeatInterval, DefaultCacheServerHeartbeatInterval)
+	}
+	if cs.Limits == nil || cs.Limits.Capacity != "128Gi" {
+		t.Fatalf("limits.capacity should keep user value 128Gi, got %+v", cs.Limits)
+	}
+	if cs.Limits.IndexCapacity != DefaultCacheServerIndexCapacity ||
+		cs.Limits.MaxStaging != DefaultCacheServerMaxStaging ||
+		cs.Limits.MaxObject != DefaultCacheServerMaxObject {
+		t.Fatalf("unexpected default limits: %+v", cs.Limits)
+	}
+	if cs.Limits.MaxConcurrentReaders == nil || *cs.Limits.MaxConcurrentReaders != DefaultCacheServerMaxConcurrentReaders {
+		t.Fatalf("unexpected maxConcurrentReaders: %v", cs.Limits.MaxConcurrentReaders)
+	}
+	if cs.Limits.MaxConcurrentWriters == nil || *cs.Limits.MaxConcurrentWriters != DefaultCacheServerMaxConcurrentWriters {
+		t.Fatalf("unexpected maxConcurrentWriters: %v", cs.Limits.MaxConcurrentWriters)
+	}
+	if cs.Limits.WriteIdleTimeout != DefaultCacheServerWriteIdleTimeout {
+		t.Fatalf("writeIdleTimeout = %q", cs.Limits.WriteIdleTimeout)
+	}
+	fs := cs.GetFileStorage()
+	if fs == nil {
+		t.Fatal("storage.fs should be defaulted")
+	}
+	if fs.Name != DefaultCacheServerFileStorageName ||
+		fs.StorageSize != DefaultCacheServerFileStorageSize ||
+		fs.MountPath != DefaultCacheServerFileStorageMountPath ||
+		fs.StorageRetainPolicy != DefaultStorageRetainPolicyType {
+		t.Fatalf("unexpected default file storage: %+v", fs)
+	}
+	if fs.GetStorageClassName() == nil || *fs.GetStorageClassName() != "local-path" {
+		t.Fatalf("storageClassName should keep user value, got %v", fs.GetStorageClassName())
+	}
+	if cs.RollingUpdate == nil {
+		t.Fatal("rollingUpdate should be defaulted")
+	}
+}
+
+func TestCacheServerMergeWithBaseTemplate(t *testing.T) {
+	cluster := &GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+		Spec: GreptimeDBClusterSpec{
+			Base: &PodTemplateSpec{
+				MainContainer: &MainContainerSpec{
+					Image: "greptime/greptimedb-enterprise:latest",
+				},
+			},
+			CacheServer: &CacheServerSpec{},
+		},
+	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatalf("SetDefaults() error = %v", err)
+	}
+	if err := cluster.MergeWithBaseTemplate(); err != nil {
+		t.Fatalf("MergeWithBaseTemplate() error = %v", err)
+	}
+	cs := cluster.Spec.CacheServer
+	if cs.Template == nil || cs.Template.MainContainer == nil {
+		t.Fatal("cacheServer template should be merged with base")
+	}
+	if cs.Template.MainContainer.Image != "greptime/greptimedb-enterprise:latest" {
+		t.Fatalf("image = %q", cs.Template.MainContainer.Image)
+	}
+	if cs.Template.MainContainer.StartupProbe == nil || cs.Template.MainContainer.StartupProbe.HTTPGet.Port.IntVal != DefaultCacheServerHTTPPort {
+		t.Fatalf("startup probe port should use cache server HTTP port, got %+v", cs.Template.MainContainer.StartupProbe)
+	}
+}
+
+func TestValidateCacheServer(t *testing.T) {
+	objectStorage := &ObjectStorageProviderSpec{
+		S3: &S3Storage{
+			Bucket:   "bucket",
+			Endpoint: "s3.amazonaws.com",
+			Region:   "us-west-2",
+			Root:     "root",
+		},
+	}
+	newCluster := func(cs *CacheServerSpec, osp *ObjectStorageProviderSpec) *GreptimeDBCluster {
+		return &GreptimeDBCluster{
+			ObjectMeta: metav1.ObjectMeta{Name: "test", Namespace: "default"},
+			Spec: GreptimeDBClusterSpec{
+				CacheServer:           cs,
+				ObjectStorageProvider: osp,
+			},
+		}
+	}
+
+	if err := newCluster(&CacheServerSpec{}, objectStorage).Validate(); err != nil {
+		t.Fatalf("valid cacheServer config rejected: %v", err)
+	}
+	if err := newCluster(nil, nil).Validate(); err != nil {
+		t.Fatalf("cluster without cacheServer must remain valid: %v", err)
+	}
+	if err := newCluster(&CacheServerSpec{}, nil).Validate(); err == nil {
+		t.Fatal("expected error when cacheServer is configured without object storage")
+	}
+	if err := newCluster(&CacheServerSpec{ComponentSpec: ComponentSpec{Config: "[grpc.tls]\n"}}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for grpc.tls")
+	}
+	if err := newCluster(&CacheServerSpec{ComponentSpec: ComponentSpec{Config: "invalid = ["}}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for invalid toml")
+	}
+	if err := newCluster(&CacheServerSpec{AvailabilityZone: " az-a"}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for availabilityZone whitespace")
+	}
+	if err := newCluster(&CacheServerSpec{Weight: ptr.To(int32(0))}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for zero weight")
+	}
+	if err := newCluster(&CacheServerSpec{HeartbeatInterval: "0s"}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for zero heartbeatInterval")
+	}
+	if err := newCluster(&CacheServerSpec{HeartbeatInterval: "not-a-duration"}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for invalid heartbeatInterval")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "10Gi", IndexCapacity: "8Gi", MaxStaging: "4Gi", MaxObject: "1Gi"},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error when indexCapacity + maxStaging > capacity")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "64Gi", IndexCapacity: "56Gi", MaxStaging: "8Gi", MaxObject: "9Gi"},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error when maxObject > min(indexCapacity, maxStaging)")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{MaxConcurrentReaders: ptr.To(int32(0))},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for zero maxConcurrentReaders")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{WriteIdleTimeout: "-1s"},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for negative writeIdleTimeout")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Storage: &CacheServerStorageSpec{FileStorage: &FileStorage{UseEmptyDir: ptr.To(true), StorageClassName: ptr.To("local")}},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for useEmptyDir with storageClassName")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Storage: &CacheServerStorageSpec{FileStorage: &FileStorage{StorageSize: "0Gi"}},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for zero storage size")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Storage: &CacheServerStorageSpec{FileStorage: &FileStorage{StorageRetainPolicy: "Invalid"}},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for invalid storageRetainPolicy")
+	}
+}

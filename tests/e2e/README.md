@@ -32,3 +32,11 @@ In the root directory of the project, run the following commands:
 ```console
 make e2e
 ```
+
+The enterprise cache server e2e test (`TestClusterWithCacheServer`) uses the
+GreptimeDB Enterprise image from the AliCloud registry by default. You can
+override it explicitly:
+
+```console
+E2E_ENTERPRISE_IMAGE=<your-enterprise-image> make e2e
+```

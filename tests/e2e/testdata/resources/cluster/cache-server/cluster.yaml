@@ -1,0 +1,51 @@
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBCluster
+metadata:
+  name: e2e-cluster-cache-server
+  namespace: default
+spec:
+  initializer:
+    image: localhost:5001/greptime/greptimedb-initializer:latest
+  base:
+    main:
+      image: localhost:5001/greptime/greptimedb-enterprise:latest
+  frontend:
+    replicas: 1
+  meta:
+    replicas: 1
+    backendStorage:
+      etcd:
+        endpoints:
+          - "etcd.etcd-cluster.svc.cluster.local:2379"
+        storeKeyPrefix: "e2e-cluster-cache-server"
+  datanode:
+    replicas: 1
+    storage:
+      fs:
+        storageRetainPolicy: Delete
+  cacheServer:
+    replicas: 2
+    availabilityZone: az-a
+    weight: 1
+    heartbeatInterval: 5s
+    storage:
+      fs:
+        storageSize: 1Gi
+        storageRetainPolicy: Retain
+    limits:
+      capacity: 512Mi
+      indexCapacity: 400Mi
+      maxStaging: 100Mi
+      maxObject: 50Mi
+      maxConcurrentReaders: 64
+      maxConcurrentWriters: 64
+      writeIdleTimeout: 30s
+  prometheusMonitor:
+    enabled: true
+  objectStorage:
+    s3:
+      bucket: greptimedb-bucket
+      root: e2e-cluster-cache-server
+      region: ap-southeast-1
+      endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
+      secretName: s3-credentials
