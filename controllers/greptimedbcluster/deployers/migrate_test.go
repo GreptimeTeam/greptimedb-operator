@@ -110,6 +110,48 @@ func newScaleDownTestDeployer(t *testing.T, replicas int32) (*DatanodeDeployer, 
 // per-region placement must be kept: pinning node 2 to node 0 would stall
 // forever if node 0 already hosts a follower of one of node 2's regions, even
 // though node 1 is eligible.
+func TestScaleToZeroSkipsMigration(t *testing.T) {
+	var calls int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		w.WriteHeader(http.StatusInternalServerError)
+	}))
+	defer srv.Close()
+
+	d, cluster := newScaleDownTestDeployer(t, 1)
+	sts := &appsv1.StatefulSet{ObjectMeta: metav1.ObjectMeta{
+		Name:      common.ResourceName(cluster.Name, v1alpha1.DatanodeRoleKind),
+		Namespace: cluster.Namespace,
+	}}
+
+	migrated, err := d.migrateScaleDownPodsWithMetaURL(context.Background(), cluster, sts, 0, 1, srv.URL)
+	if err != nil {
+		t.Fatalf("migrateScaleDownPodsWithMetaURL() error = %v, want nil", err)
+	}
+	if !migrated {
+		t.Fatal("migrateScaleDownPodsWithMetaURL() migrated = false, want true for scale-to-zero")
+	}
+	if calls != 0 {
+		t.Fatalf("metasrv calls = %d, want 0 for scale-to-zero", calls)
+	}
+
+	// Also verify the scale-safety orchestration path used by Apply does not
+	// block on a drain when scaling to zero.
+	d, cluster = newScaleDownTestDeployer(t, 0)
+	cluster.Spec.Meta = &v1alpha1.MetaSpec{HTTPPort: 4000}
+	oldSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sts.Name, Namespace: sts.Namespace},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(1))},
+	}
+	newSts := &appsv1.StatefulSet{
+		ObjectMeta: metav1.ObjectMeta{Name: sts.Name, Namespace: sts.Namespace},
+		Spec:       appsv1.StatefulSetSpec{Replicas: ptr.To(int32(0))},
+	}
+	if err := d.ensureDatanodeScaleSafety(context.Background(), cluster, newSts, oldSts); err != nil {
+		t.Fatalf("ensureDatanodeScaleSafety() error = %v, want nil for scale-to-zero", err)
+	}
+}
+
 func TestScaleDownPodsKeepsMetasrvPlacementForSingleDepartingNode(t *testing.T) {
 	var (
 		mu       sync.Mutex

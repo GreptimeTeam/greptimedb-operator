@@ -250,7 +250,7 @@ _Appears in:_
 | `storage` _[DatanodeStorageSpec](#datanodestoragespec)_ | Storage is the default file storage of the datanode. For example, WAL, cache, index etc. |  |  |
 | `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
-| `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. |  |  |
+| `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. For clusters using<br />spec.datanode (rather than spec.datanodeGroups) with object storage<br />configured, it is enabled by default unless an explicit nonzero<br />rollingUpdate.partition is set or this block is specified (set<br />enabled: false to opt out). The controller persists this default into<br />existing CRs on upgrade; Rotate rolling upgrades require an additional<br />temporary datanode and storage while in progress. |  |  |
 
 
 #### DatanodeStatus
@@ -872,6 +872,8 @@ _Appears in:_
 
 MigrateRegionBeforeTerminationSpec configures leader region migration off a
 datanode before it is removed by a scale-down or restarted by a rolling update.
+Enabling the Rotate policy requires an additional temporary datanode and its
+storage during rolling upgrades.
 
 
 
@@ -880,7 +882,7 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and is disabled by default. |  |  |
+| `enabled` _boolean_ | Enabled indicates whether to migrate leader regions off a datanode before<br />it is removed by a scale-down or before its pod is restarted by a rolling<br />update. It requires GreptimeDB >= v1.4.0 and object storage. It is enabled<br />by default for single-datanode clusters with object storage configured;<br />set enabled: false to opt out. |  |  |
 | `policy` _[MigrateRegionPolicy](#migrateregionpolicy)_ | Policy defines how leader regions are placed when migrating. Rotate<br />(default) pins regions to the temp datanode group for a rolling upgrade;<br />Scatter submits the migrate without a pinned target and lets metasrv decide<br />the destination. Rotate deletes the temp group after migrating its leaders,<br />so cleaning up the temp group's follower replicas requires<br />meta.enableRegionFailover. |  | Enum: [scatter rotate] <br /> |
 | `tempGroup` _[TempDatanodeGroupSpec](#tempdatanodegroupspec)_ | TempGroup configures the temporary datanode group used by the Rotate policy.<br />The operator creates and manages the temp group automatically and there is<br />no need to add it to datanodeGroups. The temp group always runs a single<br />replica. It is optional and may be omitted; its pod template and file<br />storage default to the formal datanode's and can be overridden per-field. |  |  |
 
