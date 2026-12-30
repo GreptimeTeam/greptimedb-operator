@@ -40,9 +40,9 @@ E2E_CLUSTER_NAME ?= greptimedb-operator-e2e
 E2E_TIMEOUT ?= 20m
 E2E_PROCS ?= 4
 E2E_RUN_ID ?= e2e-$(shell date +%s%N)
-# GreptimeDB Enterprise image passed to the cache server e2e test.
-# The image is pulled and pushed to the local e2e registry.
-E2E_ENTERPRISE_IMAGE ?= greptime-registry.cn-hangzhou.cr.aliyuncs.com/x7etk75s/greptimedb-enterprise:ee-9a1285fa7f-20261230-1798616289
+# Whether to run the enterprise cache server e2e test. The enterprise image is
+# defined in tests/e2e/setup/create-cluster.sh via GREPTIMEDB_ENTERPRISE_IMAGE.
+E2E_ENABLE_ENTERPRISE ?= true
 
 # Get the currently used golang install path (in GOPATH/bin, unless GOBIN is set)
 ifeq (,$(shell go env GOBIN))
@@ -110,11 +110,11 @@ vet: ## Run go vet against code.
 
 .PHONY: create-e2e-cluster
 create-e2e-cluster: ## Create a kind cluster for e2e tests.
-	GREPTIMEDB_ENTERPRISE_IMAGE=$(E2E_ENTERPRISE_IMAGE) ./tests/e2e/setup/create-cluster.sh ${E2E_CLUSTER_NAME} v${E2E_KUBERNETES_VERSION}
+	E2E_ENABLE_ENTERPRISE=$(E2E_ENABLE_ENTERPRISE) ./tests/e2e/setup/create-cluster.sh ${E2E_CLUSTER_NAME} v${E2E_KUBERNETES_VERSION}
 
 .PHONY: e2e
 e2e: create-e2e-cluster ## Run e2e tests.
-	E2E_RUN_ID=$(E2E_RUN_ID) E2E_ENTERPRISE_IMAGE=$(E2E_ENTERPRISE_IMAGE) go run github.com/onsi/ginkgo/v2/ginkgo run --procs ${E2E_PROCS} --vv --timeout ${E2E_TIMEOUT} ./tests/e2e/... || (./tests/e2e/setup/diagnostic-cluster.sh ; exit 1)
+	E2E_RUN_ID=$(E2E_RUN_ID) E2E_ENABLE_ENTERPRISE=$(E2E_ENABLE_ENTERPRISE) go run github.com/onsi/ginkgo/v2/ginkgo run --procs ${E2E_PROCS} --vv --timeout ${E2E_TIMEOUT} ./tests/e2e/... || (./tests/e2e/setup/diagnostic-cluster.sh ; exit 1)
 
 .PHONY: lint
 lint: golangci-lint ## Run lint.

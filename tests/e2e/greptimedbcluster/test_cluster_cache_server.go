@@ -38,14 +38,14 @@ import (
 
 // TestClusterWithCacheServer verifies the enterprise cache server component
 // end-to-end. Because the cache-server binary is only shipped in the enterprise
-// image, this test is skipped unless E2E_ENTERPRISE_IMAGE is provided.
+// image, this test is skipped unless E2E_ENABLE_ENTERPRISE=true.
 func TestClusterWithCacheServer(ctx context.Context, h *helper.Helper) {
 	const (
 		testCRFile = "./testdata/resources/cluster/cache-server/cluster.yaml"
 	)
 
-	if os.Getenv("E2E_ENTERPRISE_IMAGE") == "" {
-		Skip("E2E_ENTERPRISE_IMAGE is not set; skip enterprise cache server e2e test")
+	if os.Getenv("E2E_ENABLE_ENTERPRISE") != "true" {
+		Skip("E2E_ENABLE_ENTERPRISE is not true; skip enterprise cache server e2e test")
 	}
 
 	By(fmt.Sprintf("greptimecluster cache server test with CR file %s", testCRFile))

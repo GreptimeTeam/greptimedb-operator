@@ -67,6 +67,9 @@ DEFAULT_TIMEOUT=300s
 # The greptimedb image that supports datanode migrating (>= v1.4.0).
 GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-beta.3
 
+# Whether to pull/run the enterprise cache server e2e test and its image.
+E2E_ENABLE_ENTERPRISE=${E2E_ENABLE_ENTERPRISE:-true}
+
 # GreptimeDB Enterprise image. It is pushed to the local registry as
 # localhost:${REGISTRY_PORT}/greptime/greptimedb-enterprise:latest for the
 # enterprise cache server e2e test.
@@ -146,8 +149,8 @@ function pull_greptimedb_image() {
 }
 
 function pull_greptimedb_enterprise_image() {
-  if [ -z "${GREPTIMEDB_ENTERPRISE_IMAGE}" ]; then
-    echo -e "${GREEN}=> Skip pulling GreptimeDB Enterprise image (GREPTIMEDB_ENTERPRISE_IMAGE is not set).${RESET}"
+  if [ "${E2E_ENABLE_ENTERPRISE}" != "true" ] || [ -z "${GREPTIMEDB_ENTERPRISE_IMAGE}" ]; then
+    echo -e "${GREEN}=> Skip pulling GreptimeDB Enterprise image (E2E_ENABLE_ENTERPRISE=${E2E_ENABLE_ENTERPRISE}).${RESET}"
     return 0
   fi
 
@@ -531,7 +534,7 @@ function main() {
   echo -e "${BLUE}Cluster: ${CLUSTER_NAME}${RESET}"
   echo -e "${BLUE}Kubernetes: ${KUBERNETES_VERSION}${RESET}"
   echo -e "${BLUE}GreptimeDB: ${GREPTIMEDB_IMAGE}${RESET}"
-  if [ -n "${GREPTIMEDB_ENTERPRISE_IMAGE}" ]; then
+  if [ "${E2E_ENABLE_ENTERPRISE}" = "true" ]; then
     echo -e "${BLUE}GreptimeDB Enterprise: ${GREPTIMEDB_ENTERPRISE_IMAGE}${RESET}"
   fi
 

@@ -111,6 +111,7 @@ jobs:
           go-version: ${{ env.GO_VERSION }}
 
       - name: Login to AliCloud Container Registry
+        if: github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository
         uses: docker/login-action@v4
         with:
           registry: greptime-registry.cn-hangzhou.cr.aliyuncs.com
@@ -120,5 +121,7 @@ jobs:
       - name: Run e2e
         id: e2e
         shell: bash
+        env:
+          E2E_ENABLE_ENTERPRISE: ${{ (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository) && 'true' || 'false' }}
         run: |
           make e2e
