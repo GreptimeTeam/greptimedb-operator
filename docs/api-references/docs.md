@@ -250,7 +250,7 @@ _Appears in:_
 | `storage` _[DatanodeStorageSpec](#datanodestoragespec)_ | Storage is the default file storage of the datanode. For example, WAL, cache, index etc. |  |  |
 | `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
-| `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. For single-datanode clusters<br />with object storage configured, it is enabled by default unless this block<br />is specified (set enabled: false to opt out). |  |  |
+| `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. For clusters using<br />spec.datanode (rather than spec.datanodeGroups) with object storage<br />configured, it is enabled by default unless an explicit nonzero<br />rollingUpdate.partition is set or this block is specified (set<br />enabled: false to opt out). The controller persists this default into<br />existing CRs on upgrade; Rotate rolling upgrades require an additional<br />temporary datanode and storage while in progress. |  |  |
 
 
 #### DatanodeStatus
@@ -872,6 +872,8 @@ _Appears in:_
 
 MigrateRegionBeforeTerminationSpec configures leader region migration off a
 datanode before it is removed by a scale-down or restarted by a rolling update.
+Enabling the Rotate policy requires an additional temporary datanode and its
+storage during rolling upgrades.
 
 
 

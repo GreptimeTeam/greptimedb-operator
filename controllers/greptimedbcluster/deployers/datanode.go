@@ -626,6 +626,13 @@ func (d *DatanodeDeployer) migrateScaleDownPods(ctx context.Context, cluster *v1
 }
 
 func (d *DatanodeDeployer) migrateScaleDownPodsWithMetaURL(ctx context.Context, cluster *v1alpha1.GreptimeDBCluster, sts *appsv1.StatefulSet, newReplicas, oldReplicas int32, metaURL string) (bool, error) {
+	if newReplicas <= 0 {
+		// Scaling to zero has no surviving datanode to receive the regions, so a
+		// drain cannot make progress. Preserve the legacy direct scale-to-zero
+		// behavior instead of retrying forever.
+		return true, nil
+	}
+
 	groupID, startNodeID, err := d.datanodeNodeIDParams(cluster, sts.Name)
 	if err != nil {
 		return false, err

@@ -58,16 +58,22 @@ func (in *GreptimeDBCluster) SetDefaults() error {
 }
 
 // defaultMigrateRegionBeforeTermination enables leader-region migration before
-// datanode termination by default for single-datanode clusters that have object
-// storage configured. Migration requires object storage, so clusters without it
-// keep the legacy behavior. An explicit migrateRegionBeforeTermination block is
-// preserved as-is, allowing users to disable the feature with enabled: false.
+// datanode termination by default for clusters using spec.datanode (rather than
+// spec.datanodeGroups) that have object storage configured. Migration requires
+// object storage, so clusters without it keep the legacy behavior. An explicit
+// migrateRegionBeforeTermination block is preserved as-is, allowing users to
+// disable the feature with enabled: false. An explicit nonzero rollingUpdate
+// partition also disables the default: the user has staged the rollout and
+// migration orchestration must not take control of the StatefulSet partition.
 func (in *GreptimeDBCluster) defaultMigrateRegionBeforeTermination() {
 	dn := in.GetDatanode()
 	if dn == nil || dn.MigrateRegionBeforeTermination != nil {
 		return
 	}
 	if !in.hasObjectStorage() {
+		return
+	}
+	if dn.RollingUpdate != nil && dn.RollingUpdate.Partition != nil && *dn.RollingUpdate.Partition > 0 {
 		return
 	}
 	dn.MigrateRegionBeforeTermination = &MigrateRegionBeforeTerminationSpec{

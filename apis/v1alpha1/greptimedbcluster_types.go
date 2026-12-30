@@ -450,6 +450,8 @@ const (
 
 // MigrateRegionBeforeTerminationSpec configures leader region migration off a
 // datanode before it is removed by a scale-down or restarted by a rolling update.
+// Enabling the Rotate policy requires an additional temporary datanode and its
+// storage during rolling upgrades.
 type MigrateRegionBeforeTerminationSpec struct {
 	// Enabled indicates whether to migrate leader regions off a datanode before
 	// it is removed by a scale-down or before its pod is restarted by a rolling
@@ -525,9 +527,13 @@ type DatanodeSpec struct {
 	StartNodeID *int32 `json:"startNodeID,omitempty"`
 
 	// MigrateRegionBeforeTermination configures leader region migration off the
-	// datanode before scale-down or rolling update. For single-datanode clusters
-	// with object storage configured, it is enabled by default unless this block
-	// is specified (set enabled: false to opt out).
+	// datanode before scale-down or rolling update. For clusters using
+	// spec.datanode (rather than spec.datanodeGroups) with object storage
+	// configured, it is enabled by default unless an explicit nonzero
+	// rollingUpdate.partition is set or this block is specified (set
+	// enabled: false to opt out). The controller persists this default into
+	// existing CRs on upgrade; Rotate rolling upgrades require an additional
+	// temporary datanode and storage while in progress.
 	// +optional
 	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
 }

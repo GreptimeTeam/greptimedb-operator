@@ -22,6 +22,7 @@ import (
 
 	"dario.cat/mergo"
 	"github.com/sergi/go-diff/diffmatchpatch"
+	appsv1 "k8s.io/api/apps/v1"
 	"k8s.io/apimachinery/pkg/util/intstr"
 	"k8s.io/utils/ptr"
 	"sigs.k8s.io/yaml"
@@ -365,6 +366,29 @@ func TestDefaultMigrateRegionBeforeTermination(t *testing.T) {
 		}
 		if err := cluster.Validate(); err != nil {
 			t.Fatalf("Validate() error = %v, want nil", err)
+		}
+	})
+
+	t.Run("explicit nonzero rollingUpdate partition disables default enable", func(t *testing.T) {
+		cluster := &GreptimeDBCluster{
+			Spec: GreptimeDBClusterSpec{
+				ObjectStorageProvider: objectStorage.DeepCopy(),
+				Datanode: &DatanodeSpec{
+					ComponentSpec: ComponentSpec{Replicas: ptr.To(int32(3))},
+					RollingUpdate: &appsv1.RollingUpdateStatefulSetStrategy{
+						Partition: ptr.To(int32(3)),
+					},
+				},
+			},
+		}
+		if err := cluster.SetDefaults(); err != nil {
+			t.Fatalf("SetDefaults() error = %v", err)
+		}
+		if cluster.Spec.Datanode.MigrateRegionBeforeTermination != nil {
+			t.Fatalf("migrateRegionBeforeTermination = %#v, want nil with explicit nonzero partition", cluster.Spec.Datanode.MigrateRegionBeforeTermination)
+		}
+		if cluster.Spec.Datanode.RollingUpdate == nil || cluster.Spec.Datanode.RollingUpdate.Partition == nil || *cluster.Spec.Datanode.RollingUpdate.Partition != 3 {
+			t.Fatalf("rollingUpdate partition = %#v, want 3 preserved", cluster.Spec.Datanode.RollingUpdate)
 		}
 	})
 
