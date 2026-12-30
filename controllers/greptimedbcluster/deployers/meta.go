@@ -17,6 +17,7 @@ package deployers
 import (
 	"context"
 	"fmt"
+	"io"
 	"path"
 	"strings"
 	"time"
@@ -175,6 +176,11 @@ func (d *MetaDeployer) checkEtcdService(ctx context.Context, crdObject client.Ob
 	if err != nil {
 		return err
 	}
+	defer func() {
+		if closer, ok := maintainer.(io.Closer); ok {
+			_ = closer.Close()
+		}
+	}()
 
 	rsp, err := maintainer.Status(ctx, strings.Join(cluster.Spec.Meta.BackendStorage.EtcdStorage.Endpoints, ","))
 	if err != nil {
@@ -184,13 +190,6 @@ func (d *MetaDeployer) checkEtcdService(ctx context.Context, crdObject client.Ob
 	if len(rsp.Errors) != 0 {
 		return fmt.Errorf("etcd service error: %v", rsp.Errors)
 	}
-
-	defer func() {
-		etcdClient, ok := maintainer.(*clientv3.Client)
-		if ok {
-			etcdClient.Close()
-		}
-	}()
 
 	return nil
 }
