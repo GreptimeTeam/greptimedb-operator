@@ -30,13 +30,13 @@ spec:
     heartbeatInterval: 5s
     storage:
       fs:
-        storageSize: 1Gi
+        storageSize: 2Gi
         storageRetainPolicy: Retain
     limits:
-      capacity: 512Mi
-      indexCapacity: 400Mi
-      maxStaging: 100Mi
-      maxObject: 50Mi
+      capacity: 512MiB
+      indexCapacity: 400MiB
+      maxStaging: 100MiB
+      maxObject: 50MiB
       maxConcurrentReaders: 64
       maxConcurrentWriters: 64
       writeIdleTimeout: 30s

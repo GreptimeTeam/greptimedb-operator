@@ -28,10 +28,10 @@ spec:
         storageClassName: local-path
         storageRetainPolicy: Retain
     limits:
-      capacity: 64Gi
-      indexCapacity: 56Gi
-      maxStaging: 8Gi
-      maxObject: 6Gi
+      capacity: 64GiBB
+      indexCapacity: 56GiBB
+      maxStaging: 8GiBB
+      maxObject: 6GiBB
       maxConcurrentReaders: 64
       maxConcurrentWriters: 64
       writeIdleTimeout: 30s

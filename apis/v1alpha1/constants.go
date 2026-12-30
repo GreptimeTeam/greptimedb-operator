@@ -117,16 +117,16 @@ const (
 	DefaultCacheServerHeartbeatInterval = "5s"
 
 	// DefaultCacheServerCapacity is the default total capacity budget for the cache server.
-	DefaultCacheServerCapacity = "50Gi"
+	DefaultCacheServerCapacity = "50GiB"
 
 	// DefaultCacheServerIndexCapacity is the default index capacity for the cache server.
-	DefaultCacheServerIndexCapacity = "20Gi"
+	DefaultCacheServerIndexCapacity = "20GiB"
 
 	// DefaultCacheServerMaxStaging is the default max staging capacity for the cache server.
-	DefaultCacheServerMaxStaging = "20Gi"
+	DefaultCacheServerMaxStaging = "20GiB"
 
 	// DefaultCacheServerMaxObject is the default max object size for the cache server.
-	DefaultCacheServerMaxObject = "6Gi"
+	DefaultCacheServerMaxObject = "6GiB"
 
 	// DefaultCacheServerMaxConcurrentReaders is the default max concurrent readers for the cache server.
 	DefaultCacheServerMaxConcurrentReaders int32 = 64

@@ -51,7 +51,7 @@ func TestCacheServerSetDefaults(t *testing.T) {
 				},
 				AvailabilityZone: "az-a",
 				Limits: &CacheServerLimitsSpec{
-					Capacity: "128Gi",
+					Capacity: "128GiB",
 				},
 				Storage: &CacheServerStorageSpec{
 					FileStorage: &FileStorage{
@@ -83,8 +83,8 @@ func TestCacheServerSetDefaults(t *testing.T) {
 	if cs.HeartbeatInterval != DefaultCacheServerHeartbeatInterval {
 		t.Fatalf("heartbeatInterval = %q, want %q", cs.HeartbeatInterval, DefaultCacheServerHeartbeatInterval)
 	}
-	if cs.Limits == nil || cs.Limits.Capacity != "128Gi" {
-		t.Fatalf("limits.capacity should keep user value 128Gi, got %+v", cs.Limits)
+	if cs.Limits == nil || cs.Limits.Capacity != "128GiB" {
+		t.Fatalf("limits.capacity should keep user value 128GiB, got %+v", cs.Limits)
 	}
 	if cs.Limits.IndexCapacity != DefaultCacheServerIndexCapacity ||
 		cs.Limits.MaxStaging != DefaultCacheServerMaxStaging ||
@@ -195,14 +195,29 @@ func TestValidateCacheServer(t *testing.T) {
 		t.Fatal("expected error for invalid heartbeatInterval")
 	}
 	if err := newCluster(&CacheServerSpec{
-		Limits: &CacheServerLimitsSpec{Capacity: "10Gi", IndexCapacity: "8Gi", MaxStaging: "4Gi", MaxObject: "1Gi"},
+		Limits: &CacheServerLimitsSpec{Capacity: "10GiB", IndexCapacity: "8GiB", MaxStaging: "4GiB", MaxObject: "1GiB"},
 	}, objectStorage).Validate(); err == nil {
 		t.Fatal("expected error when indexCapacity + maxStaging > capacity")
 	}
 	if err := newCluster(&CacheServerSpec{
-		Limits: &CacheServerLimitsSpec{Capacity: "64Gi", IndexCapacity: "56Gi", MaxStaging: "8Gi", MaxObject: "9Gi"},
+		Limits: &CacheServerLimitsSpec{Capacity: "64GiB", IndexCapacity: "56GiB", MaxStaging: "8GiB", MaxObject: "9GiB"},
 	}, objectStorage).Validate(); err == nil {
 		t.Fatal("expected error when maxObject > min(indexCapacity, maxStaging)")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "50Mi", IndexCapacity: "20Mi", MaxStaging: "20Mi", MaxObject: "6Mi"},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for Kubernetes-style Mi suffix")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "50MiB", IndexCapacity: "20MiB", MaxStaging: "20MiB", MaxObject: "6MiB"},
+	}, objectStorage).Validate(); err != nil {
+		t.Fatalf("expected MiB format to be accepted: %v", err)
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{Capacity: "1GB", IndexCapacity: "500KiB", MaxStaging: "500KiB", MaxObject: "1B"},
+	}, objectStorage).Validate(); err != nil {
+		t.Fatalf("expected supported cache server byte units to be accepted: %v", err)
 	}
 	if err := newCluster(&CacheServerSpec{
 		Limits: &CacheServerLimitsSpec{MaxConcurrentReaders: ptr.To(int32(0))},

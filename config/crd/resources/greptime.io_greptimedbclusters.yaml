@@ -3516,10 +3516,10 @@ spec:
                   limits:
                     properties:
                       capacity:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$
+                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
                         type: string
                       indexCapacity:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$
+                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
                         type: string
                       maxConcurrentReaders:
                         format: int32
@@ -3530,10 +3530,10 @@ spec:
                         minimum: 1
                         type: integer
                       maxObject:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$
+                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
                         type: string
                       maxStaging:
-                        pattern: ^[0-9]+(\.[0-9]+)?(B|[KMGTP](i)?(B)?)?$
+                        pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
                         type: string
                       writeIdleTimeout:
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$

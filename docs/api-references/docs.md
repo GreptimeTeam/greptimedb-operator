@@ -88,10 +88,10 @@ _Appears in:_
 
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
-| `capacity` _string_ | Capacity is the total cache directory budget, including published files,<br />evicted files still being read, and staging data. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
-| `indexCapacity` _string_ | IndexCapacity is the upper bound of indexed cache file bytes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
-| `maxStaging` _string_ | MaxStaging is the shared staging limit for all in-progress writes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
-| `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|[KMGTP](i)?(B)?)?$` <br /> |
+| `capacity` _string_ | Capacity is the total cache directory budget, including published files,<br />evicted files still being read, and staging data. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
+| `indexCapacity` _string_ | IndexCapacity is the upper bound of indexed cache file bytes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
+| `maxStaging` _string_ | MaxStaging is the shared staging limit for all in-progress writes. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
+| `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
 | `maxConcurrentReaders` _integer_ | MaxConcurrentReaders is the maximum number of concurrent reads. |  | Minimum: 1 <br /> |
 | `maxConcurrentWriters` _integer_ | MaxConcurrentWriters is the maximum number of concurrent writes. |  | Minimum: 1 <br /> |
 | `writeIdleTimeout` _string_ | WriteIdleTimeout is the maximum wait time for the next write frame. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |

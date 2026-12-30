@@ -47,10 +47,10 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 				Weight:            ptr.To(int32(3)),
 				HeartbeatInterval: "7s",
 				Limits: &v1alpha1.CacheServerLimitsSpec{
-					Capacity:             "128Gi",
-					IndexCapacity:        "100Gi",
-					MaxStaging:           "20Gi",
-					MaxObject:            "10Gi",
+					Capacity:             "128GiB",
+					IndexCapacity:        "100GiB",
+					MaxStaging:           "20GiB",
+					MaxObject:            "10GiB",
 					MaxConcurrentReaders: ptr.To(int32(32)),
 					MaxConcurrentWriters: ptr.To(int32(16)),
 					WriteIdleTimeout:     "45s",
@@ -87,10 +87,10 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("heartbeat_interval", "7s")
 	check("http.addr", "0.0.0.0:4102")
 	check("storage.root", "/data/greptimedb")
-	check("limits.capacity", "128Gi")
-	check("limits.index_capacity", "100Gi")
-	check("limits.max_staging", "20Gi")
-	check("limits.max_object", "10Gi")
+	check("limits.capacity", "128GiB")
+	check("limits.index_capacity", "100GiB")
+	check("limits.max_staging", "20GiB")
+	check("limits.max_object", "10GiB")
 	check("limits.max_concurrent_readers", int64(32))
 	check("limits.max_concurrent_writers", int64(16))
 	check("limits.write_idle_timeout", "45s")

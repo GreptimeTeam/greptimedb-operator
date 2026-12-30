@@ -17,6 +17,8 @@ package v1alpha1
 import (
 	"context"
 	"fmt"
+	"math/big"
+	"regexp"
 	"strings"
 	"time"
 
@@ -281,6 +283,48 @@ func validatePositiveQuantity(name, value string) (resource.Quantity, error) {
 	return q, nil
 }
 
+var (
+	cacheServerQuantityPattern = regexp.MustCompile(`^([0-9]+(?:\.[0-9]+)?)(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$`)
+	cacheServerQuantityUnits   = map[string]*big.Int{
+		"B":   big.NewInt(1),
+		"KB":  big.NewInt(1000),
+		"KiB": big.NewInt(1024),
+		"MB":  big.NewInt(1000 * 1000),
+		"MiB": big.NewInt(1024 * 1024),
+		"GB":  big.NewInt(1000 * 1000 * 1000),
+		"GiB": big.NewInt(1024 * 1024 * 1024),
+		"TB":  big.NewInt(1000 * 1000 * 1000 * 1000),
+		"TiB": big.NewInt(1024 * 1024 * 1024 * 1024),
+		"PB":  big.NewInt(1000 * 1000 * 1000 * 1000 * 1000),
+		"PiB": big.NewInt(1024 * 1024 * 1024 * 1024 * 1024),
+	}
+)
+
+// validateCacheServerByteSize validates the byte-size format accepted by the
+// cache server: B, KB, KiB, MB, MiB, GB, GiB, TB, TiB, PB, PiB.
+func validateCacheServerByteSize(name, value string) (*big.Rat, error) {
+	if value == "" {
+		return nil, fmt.Errorf("%s must not be empty", name)
+	}
+	matches := cacheServerQuantityPattern.FindStringSubmatch(value)
+	if matches == nil {
+		return nil, fmt.Errorf("%s is not a valid quantity: only B, KB, KiB, MB, MiB, GB, GiB, TB, TiB, PB, and PiB are supported", name)
+	}
+	size, ok := new(big.Rat).SetString(matches[1])
+	if !ok {
+		return nil, fmt.Errorf("%s is not a valid quantity", name)
+	}
+	unit, ok := cacheServerQuantityUnits[matches[2]]
+	if !ok {
+		return nil, fmt.Errorf("%s uses an unsupported unit %q", name, matches[2])
+	}
+	size.Mul(size, new(big.Rat).SetInt(unit))
+	if size.Sign() <= 0 {
+		return nil, fmt.Errorf("%s must be greater than zero", name)
+	}
+	return size, nil
+}
+
 func validateCacheServerTomlConfig(input string) error {
 	if len(input) == 0 {
 		return nil
@@ -353,31 +397,30 @@ func (in *GreptimeDBCluster) validateCacheServer() error {
 		maxObjectRaw = DefaultCacheServerMaxObject
 	}
 
-	capacity, err := validatePositiveQuantity("cacheServer.limits.capacity", capacityRaw)
+	capacity, err := validateCacheServerByteSize("cacheServer.limits.capacity", capacityRaw)
 	if err != nil {
 		return err
 	}
-	indexCapacity, err := validatePositiveQuantity("cacheServer.limits.indexCapacity", indexRaw)
+	indexCapacity, err := validateCacheServerByteSize("cacheServer.limits.indexCapacity", indexRaw)
 	if err != nil {
 		return err
 	}
-	maxStaging, err := validatePositiveQuantity("cacheServer.limits.maxStaging", stagingRaw)
+	maxStaging, err := validateCacheServerByteSize("cacheServer.limits.maxStaging", stagingRaw)
 	if err != nil {
 		return err
 	}
-	maxObject, err := validatePositiveQuantity("cacheServer.limits.maxObject", maxObjectRaw)
+	maxObject, err := validateCacheServerByteSize("cacheServer.limits.maxObject", maxObjectRaw)
 	if err != nil {
 		return err
 	}
 
-	indexAndStaging := indexCapacity.DeepCopy()
-	indexAndStaging.Add(maxStaging)
+	indexAndStaging := new(big.Rat).Add(indexCapacity, maxStaging)
 	if indexAndStaging.Cmp(capacity) > 0 {
 		return fmt.Errorf("cacheServer.limits.indexCapacity + maxStaging must be less than or equal to capacity")
 	}
-	minBudget := indexCapacity
+	minBudget := new(big.Rat).Set(indexCapacity)
 	if maxStaging.Cmp(minBudget) < 0 {
-		minBudget = maxStaging
+		minBudget.Set(maxStaging)
 	}
 	if maxObject.Cmp(minBudget) > 0 {
 		return fmt.Errorf("cacheServer.limits.maxObject must be less than or equal to min(indexCapacity, maxStaging)")
