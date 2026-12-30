@@ -151,8 +151,6 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 	for _, want := range []string{
 		`availability_zone = "az-a"`,
 		`weight = 2`,
-		`[http]`,
-		`addr = "0.0.0.0:4000"`,
 		`max_concurrent_fills = 4`,
 		`read_idle_timeout = "30s"`,
 		`[storage]`,
@@ -162,7 +160,7 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 			t.Errorf("config missing %q:\n%s", want, cfg)
 		}
 	}
-	for _, unwanted := range []string{`metasrv_addrs`, `[grpc]`, `bind_addr`} {
+	for _, unwanted := range []string{`metasrv_addrs`, `[grpc]`, `bind_addr`, `[http]`, `addr =`} {
 		if strings.Contains(cfg, unwanted) {
 			t.Errorf("config should not contain %q because it is passed via container args:\n%s", unwanted, cfg)
 		}
@@ -207,12 +205,10 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		t.Errorf("main container image = %q", main.Image)
 	}
 	mainArgs := strings.Join(main.Args, " ")
-	if strings.Contains(mainArgs, "--http-addr") {
-		t.Errorf("main args should not contain --http-addr because it is configured in ConfigMap: %q", mainArgs)
-	}
 	for _, want := range []string{
 		"cache-server start",
 		"--config-file /etc/greptimedb/config.toml",
+		"--http-addr 0.0.0.0:4000",
 		"--rpc-bind-addr 0.0.0.0:4001",
 		"--rpc-server-addr $(POD_IP):4001",
 		"--metasrv-addrs test-meta.default:3002",

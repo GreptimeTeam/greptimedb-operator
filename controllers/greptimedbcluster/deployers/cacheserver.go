@@ -351,6 +351,7 @@ func (b *cacheServerBuilder) generateMainContainerArgs() []string {
 	return []string{
 		"cache-server", "start",
 		"--config-file", path.Join(constant.GreptimeDBConfigDir, constant.GreptimeDBConfigFileName),
+		"--http-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, cacheServer.HTTPPort),
 		"--rpc-bind-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, cacheServer.RPCPort),
 		"--rpc-server-addr", common.GetServerAddress(b.Cluster.Spec.EnableIPv6, fmt.Sprintf("$(%s)", deployer.EnvPodIP), cacheServer.RPCPort),
 		"--metasrv-addrs", fmt.Sprintf("%s.%s:%d", common.ResourceName(b.Cluster.Name, v1alpha1.MetaRoleKind), b.Cluster.Namespace, b.Cluster.Spec.Meta.RPCPort),

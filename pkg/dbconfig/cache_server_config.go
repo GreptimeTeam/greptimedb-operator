@@ -29,7 +29,6 @@ type CacheServerConfig struct {
 	AvailabilityZone     *string `tomlmapping:"availability_zone"`
 	Weight               *int32  `tomlmapping:"weight"`
 	HeartbeatInterval    *string `tomlmapping:"heartbeat_interval"`
-	HTTPAddr             *string `tomlmapping:"http.addr"`
 	StorageRoot          *string `tomlmapping:"storage.root"`
 	Capacity             *string `tomlmapping:"limits.capacity"`
 	IndexCapacity        *string `tomlmapping:"limits.index_capacity"`
@@ -46,13 +45,6 @@ type CacheServerConfig struct {
 
 	// InputConfig is from config field of cluster spec.
 	InputConfig string
-}
-
-func cacheServerBindAddress(enableIPv6 bool, port int32) string {
-	if enableIPv6 {
-		return fmt.Sprintf("[::]:%d", port)
-	}
-	return fmt.Sprintf("0.0.0.0:%d", port)
 }
 
 func cacheServerStringOr(value, fallback string) string {
@@ -90,12 +82,6 @@ func (c *CacheServerConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBClust
 	c.Weight = ptr.To(weight)
 
 	c.HeartbeatInterval = ptr.To(cacheServerStringOr(cacheServerSpec.HeartbeatInterval, v1alpha1.DefaultCacheServerHeartbeatInterval))
-
-	httpPort := cacheServerSpec.HTTPPort
-	if httpPort == 0 {
-		httpPort = v1alpha1.DefaultHTTPPort
-	}
-	c.HTTPAddr = ptr.To(cacheServerBindAddress(cluster.Spec.EnableIPv6, httpPort))
 
 	storageRoot := cacheServerSpec.GetFileStorage().GetMountPath()
 	if storageRoot == "" {
