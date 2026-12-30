@@ -350,6 +350,8 @@ func (b *cacheServerBuilder) generateMainContainerArgs() []string {
 	return []string{
 		"cache-server", "start",
 		"--config-file", path.Join(constant.GreptimeDBConfigDir, constant.GreptimeDBConfigFileName),
+		"--rpc-bind-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, b.rpcPort()),
+		"--rpc-server-addr", common.GetServerAddress(b.Cluster.Spec.EnableIPv6, fmt.Sprintf("$(%s)", deployer.EnvPodIP), b.rpcPort()),
 	}
 }
 
@@ -380,9 +382,8 @@ func (b *cacheServerBuilder) generatePodTemplateSpec(spec *v1alpha1.CacheServerS
 	podTemplateSpec.Spec.Containers[constant.MainContainerIndex].Ports = b.containerPorts()
 	podTemplateSpec.Spec.Containers[constant.MainContainerIndex].Env = append(podTemplateSpec.Spec.Containers[constant.MainContainerIndex].Env, b.env(v1alpha1.CacheServerRoleKind)...)
 
-	b.mountConfigDir(podTemplateSpec)
+	b.MountConfigDir(podTemplateSpec, common.ResourceName(b.Cluster.Name, b.RoleKind))
 	b.addStorageMount(podTemplateSpec, spec)
-	b.addInitConfigDirVolume(podTemplateSpec)
 
 	if logging := spec.GetLogging(); logging != nil && !logging.IsOnlyLogToStdout() {
 		b.AddLogsVolume(podTemplateSpec, logging.GetLogsDir())
@@ -399,7 +400,6 @@ func (b *cacheServerBuilder) generatePodTemplateSpec(spec *v1alpha1.CacheServerS
 		b.AddVectorSidecar(podTemplateSpec, v1alpha1.CacheServerRoleKind)
 	}
 
-	podTemplateSpec.Spec.InitContainers = append(podTemplateSpec.Spec.InitContainers, *b.generateInitializer())
 	podTemplateSpec.Labels = util.MergeStringMap(podTemplateSpec.Labels, map[string]string{
 		constant.GreptimeDBComponentName: common.ResourceName(b.Cluster.Name, b.RoleKind),
 	})
@@ -416,51 +416,6 @@ func (b *cacheServerBuilder) generatePVCs(spec *v1alpha1.CacheServerSpec) []core
 	}
 
 	return claims
-}
-
-func (b *cacheServerBuilder) generateInitializer() *corev1.Container {
-	return &corev1.Container{
-		Name:  "initializer",
-		Image: b.Cluster.Spec.Initializer.Image,
-		Command: []string{
-			"greptimedb-initializer",
-		},
-		Args: []string{
-			"--config-path", path.Join(constant.GreptimeDBConfigDir, constant.GreptimeDBConfigFileName),
-			"--init-config-path", path.Join(constant.GreptimeDBInitConfigDir, constant.GreptimeDBConfigFileName),
-			"--rpc-port", fmt.Sprintf("%d", b.rpcPort()),
-			"--component-kind", string(b.RoleKind),
-		},
-		VolumeMounts: []corev1.VolumeMount{
-			{
-				Name:      constant.ConfigVolumeName,
-				MountPath: constant.GreptimeDBConfigDir,
-			},
-			{
-				Name:      constant.InitConfigVolumeName,
-				MountPath: constant.GreptimeDBInitConfigDir,
-			},
-		},
-		Env: b.env(v1alpha1.CacheServerRoleKind),
-	}
-}
-
-func (b *cacheServerBuilder) mountConfigDir(template *corev1.PodTemplateSpec) {
-	// The empty-dir will be modified by initializer.
-	template.Spec.Volumes = append(template.Spec.Volumes, corev1.Volume{
-		Name: constant.ConfigVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			EmptyDir: &corev1.EmptyDirVolumeSource{},
-		},
-	})
-
-	template.Spec.Containers[constant.MainContainerIndex].VolumeMounts =
-		append(template.Spec.Containers[constant.MainContainerIndex].VolumeMounts,
-			corev1.VolumeMount{
-				Name:      constant.ConfigVolumeName,
-				MountPath: constant.GreptimeDBConfigDir,
-			},
-		)
 }
 
 func (b *cacheServerBuilder) addStorageMount(template *corev1.PodTemplateSpec, spec *v1alpha1.CacheServerSpec) {
@@ -501,21 +456,6 @@ func (b *cacheServerBuilder) addStorageMount(template *corev1.PodTemplateSpec, s
 			},
 		})
 	}
-}
-
-// The init-config volume is used for initializer.
-func (b *cacheServerBuilder) addInitConfigDirVolume(template *corev1.PodTemplateSpec) {
-	template.Spec.Volumes = append(template.Spec.Volumes, corev1.Volume{
-		Name: constant.InitConfigVolumeName,
-		VolumeSource: corev1.VolumeSource{
-			// Mount the configmap as init-config.
-			ConfigMap: &corev1.ConfigMapVolumeSource{
-				LocalObjectReference: corev1.LocalObjectReference{
-					Name: common.ResourceName(b.Cluster.Name, b.RoleKind),
-				},
-			},
-		},
-	})
 }
 
 func (b *cacheServerBuilder) servicePorts() []corev1.ServicePort {

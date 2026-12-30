@@ -202,25 +202,23 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 	if main.Image != "greptime/greptimedb-enterprise:latest" {
 		t.Errorf("main container image = %q", main.Image)
 	}
-	if len(main.Args) < 3 || main.Args[0] != "cache-server" || main.Args[1] != "start" || main.Args[2] != "--config-file" {
-		t.Errorf("unexpected main args: %v", main.Args)
+	mainArgs := strings.Join(main.Args, " ")
+	for _, want := range []string{
+		"cache-server start",
+		"--config-file /etc/greptimedb/config.toml",
+		"--rpc-bind-addr 0.0.0.0:4001",
+		"--rpc-server-addr $(POD_IP):4001",
+	} {
+		if !strings.Contains(mainArgs, want) {
+			t.Errorf("main args %q missing %q", mainArgs, want)
+		}
 	}
 	if len(main.Ports) != 2 || main.Ports[0].Name != "rpc" || main.Ports[0].ContainerPort != 4001 ||
 		main.Ports[1].Name != "http" || main.Ports[1].ContainerPort != 4002 {
 		t.Errorf("unexpected container ports: %+v", main.Ports)
 	}
-	if len(tpl.Spec.InitContainers) != 1 {
-		t.Fatalf("expected one init container, got %d", len(tpl.Spec.InitContainers))
-	}
-	init := tpl.Spec.InitContainers[0]
-	if init.Name != "initializer" || init.Image != v1alpha1.DefaultInitializerImage {
-		t.Errorf("unexpected initializer: name=%s image=%s", init.Name, init.Image)
-	}
-	args := strings.Join(init.Args, " ")
-	for _, want := range []string{"--component-kind cache-server", "--rpc-port 4001"} {
-		if !strings.Contains(args, want) {
-			t.Errorf("initializer args %q missing %q", args, want)
-		}
+	if len(tpl.Spec.InitContainers) != 0 {
+		t.Fatalf("expected no init containers, got %d", len(tpl.Spec.InitContainers))
 	}
 	// Ensure the storage and config volumes are mounted in the main container.
 	mounts := map[string]string{}
@@ -233,8 +231,14 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 	if mounts[v1alpha1.DefaultCacheServerFileStorageName] != v1alpha1.DefaultCacheServerFileStorageMountPath {
 		t.Errorf("cache storage mount missing: %+v", mounts)
 	}
-	if len(tpl.Spec.Volumes) == 0 {
-		t.Error("expected pod volumes")
+	foundConfigMapVolume := false
+	for _, v := range tpl.Spec.Volumes {
+		if v.Name == constant.ConfigVolumeName && v.ConfigMap != nil && v.ConfigMap.Name == resourceName {
+			foundConfigMapVolume = true
+		}
+	}
+	if !foundConfigMapVolume {
+		t.Errorf("config volume should mount ConfigMap %s directly, got %+v", resourceName, tpl.Spec.Volumes)
 	}
 }
 

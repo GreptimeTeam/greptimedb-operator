@@ -31,7 +31,6 @@ type CacheServerConfig struct {
 	Weight               *int32   `tomlmapping:"weight"`
 	HeartbeatInterval    *string  `tomlmapping:"heartbeat_interval"`
 	GRPCBindAddr         *string  `tomlmapping:"grpc.bind_addr"`
-	GRPCServerAddr       *string  `tomlmapping:"grpc.server_addr"`
 	HTTPAddr             *string  `tomlmapping:"http.addr"`
 	StorageRoot          *string  `tomlmapping:"storage.root"`
 	Capacity             *string  `tomlmapping:"limits.capacity"`

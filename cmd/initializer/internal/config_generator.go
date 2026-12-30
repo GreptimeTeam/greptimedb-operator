@@ -79,11 +79,6 @@ func (c *ConfigGenerator) Generate() error {
 		if err != nil {
 			return err
 		}
-	case string(v1alpha1.CacheServerRoleKind):
-		configData, err = c.generateCacheServerConfig(initConfig)
-		if err != nil {
-			return err
-		}
 	default:
 		return fmt.Errorf("unknown role kind: %s", c.RoleKind)
 	}
@@ -179,33 +174,6 @@ func (c *ConfigGenerator) generateFlownodeConfig(initConfig []byte) ([]byte, err
 	}
 
 	return configData, nil
-}
-
-func (c *ConfigGenerator) generateCacheServerConfig(initConfig []byte) ([]byte, error) {
-	cfg, err := dbconfig.NewFromRoleKind(v1alpha1.CacheServerRoleKind)
-	if err != nil {
-		return nil, err
-	}
-
-	if err := cfg.SetInputConfig(string(initConfig)); err != nil {
-		return nil, err
-	}
-
-	cacheServerCfg, ok := cfg.(*dbconfig.CacheServerConfig)
-	if !ok {
-		return nil, fmt.Errorf("cfg is not cache server config")
-	}
-
-	podIP := os.Getenv(deployer.EnvPodIP)
-	if len(podIP) == 0 {
-		return nil, fmt.Errorf("empty pod ip")
-	}
-	enableIPv6 := os.Getenv(deployer.EnvEnableIPv6) == envTrue
-
-	cacheServerCfg.GRPCBindAddr = ptr.To(common.GetBindAddress(enableIPv6, c.RPCPort))
-	cacheServerCfg.GRPCServerAddr = ptr.To(common.GetServerAddress(enableIPv6, podIP, c.RPCPort))
-
-	return dbconfig.Marshal(cfg, v1alpha1.ConfigMergeStrategyOperatorFirst)
 }
 
 // TODO(zyy17): the algorithm of allocating datanode id will be changed in the future.
