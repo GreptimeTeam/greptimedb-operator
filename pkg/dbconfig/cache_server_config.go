@@ -88,11 +88,11 @@ func (c *CacheServerConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBClust
 
 	rpcPort := cacheServerSpec.RPCPort
 	if rpcPort == 0 {
-		rpcPort = v1alpha1.DefaultCacheServerRPCPort
+		rpcPort = v1alpha1.DefaultRPCPort
 	}
 	httpPort := cacheServerSpec.HTTPPort
 	if httpPort == 0 {
-		httpPort = v1alpha1.DefaultCacheServerHTTPPort
+		httpPort = v1alpha1.DefaultHTTPPort
 	}
 
 	c.GRPCBindAddr = ptr.To(cacheServerBindAddress(cluster.Spec.EnableIPv6, rpcPort))

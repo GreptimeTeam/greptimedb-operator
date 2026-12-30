@@ -71,8 +71,8 @@ func TestCacheServerSetDefaults(t *testing.T) {
 	if *cs.Replicas != 2 {
 		t.Fatalf("replicas = %d, want 2", *cs.Replicas)
 	}
-	if cs.RPCPort != DefaultCacheServerRPCPort || cs.HTTPPort != DefaultCacheServerHTTPPort {
-		t.Fatalf("ports = %d/%d, want %d/%d", cs.RPCPort, cs.HTTPPort, DefaultCacheServerRPCPort, DefaultCacheServerHTTPPort)
+	if cs.RPCPort != DefaultRPCPort || cs.HTTPPort != DefaultHTTPPort {
+		t.Fatalf("ports = %d/%d, want %d/%d", cs.RPCPort, cs.HTTPPort, DefaultRPCPort, DefaultHTTPPort)
 	}
 	if cs.AvailabilityZone != "az-a" {
 		t.Fatalf("availabilityZone = %q, want az-a", cs.AvailabilityZone)
@@ -143,7 +143,7 @@ func TestCacheServerMergeWithBaseTemplate(t *testing.T) {
 	if cs.Template.MainContainer.Image != "greptime/greptimedb-enterprise:latest" {
 		t.Fatalf("image = %q", cs.Template.MainContainer.Image)
 	}
-	if cs.Template.MainContainer.StartupProbe == nil || cs.Template.MainContainer.StartupProbe.HTTPGet.Port.IntVal != DefaultCacheServerHTTPPort {
+	if cs.Template.MainContainer.StartupProbe == nil || cs.Template.MainContainer.StartupProbe.HTTPGet.Port.IntVal != DefaultHTTPPort {
 		t.Fatalf("startup probe port should use cache server HTTP port, got %+v", cs.Template.MainContainer.StartupProbe)
 	}
 }

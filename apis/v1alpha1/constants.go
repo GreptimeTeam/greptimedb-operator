@@ -107,12 +107,6 @@ const (
 	// DefaultMonitoringTTL is the default retention time for monitoring data.
 	DefaultMonitoringTTL = "30d"
 
-	// DefaultCacheServerRPCPort is the default gRPC port for the cache server.
-	DefaultCacheServerRPCPort int32 = 4001
-
-	// DefaultCacheServerHTTPPort is the default HTTP port for the cache server.
-	DefaultCacheServerHTTPPort int32 = 4000
-
 	// DefaultCacheServerAvailabilityZone is the default availability zone for the cache server.
 	DefaultCacheServerAvailabilityZone = ""
 
