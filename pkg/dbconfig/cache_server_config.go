@@ -41,7 +41,6 @@ type CacheServerObjectStoreConfig struct {
 	AccountName            *string `tomlmapping:"object_store.account_name"`
 	AccountKey             *string `tomlmapping:"object_store.account_key"`
 	EnableVirtualHostStyle *bool   `tomlmapping:"object_store.enable_virtual_host_style"`
-	ProbeOnStartup         *bool   `tomlmapping:"object_store.probe_on_startup"`
 }
 
 // CacheServerConfig is the configuration for the enterprise cache server.
