@@ -85,6 +85,7 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("availability_zone", "az-a")
 	check("weight", int64(3))
 	check("heartbeat_interval", "7s")
+	check("http.addr", "0.0.0.0:4102")
 	check("storage.root", "/data/greptimedb")
 	check("limits.capacity", "128Gi")
 	check("limits.index_capacity", "100Gi")
@@ -93,7 +94,7 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("limits.max_concurrent_readers", int64(32))
 	check("limits.max_concurrent_writers", int64(16))
 	check("limits.write_idle_timeout", "45s")
-	for _, addressKey := range []string{"metasrv_addrs", "grpc.bind_addr", "grpc.server_addr", "http.addr"} {
+	for _, addressKey := range []string{"metasrv_addrs", "grpc.bind_addr", "grpc.server_addr"} {
 		if tree.Has(addressKey) {
 			t.Errorf("%s should be passed via container args, not ConfigMap config", addressKey)
 		}
@@ -101,4 +102,27 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("logging.dir", "/var/log/cache-server")
 	check("logging.level", "info")
 	check("logging.log_format", "json")
+}
+
+func TestFromClusterForCacheServerConfigIPv6HTTPAddr(t *testing.T) {
+	cluster := &v1alpha1.GreptimeDBCluster{
+		ObjectMeta: metav1.ObjectMeta{Name: "mycluster", Namespace: "default"},
+		Spec: v1alpha1.GreptimeDBClusterSpec{
+			EnableIPv6: true,
+			CacheServer: &v1alpha1.CacheServerSpec{
+				HTTPPort: 4000,
+			},
+		},
+	}
+	data, err := FromCluster(cluster, cluster.GetCacheServer())
+	if err != nil {
+		t.Fatal(err)
+	}
+	tree, err := toml.Load(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := tree.Get("http.addr"); got != "[::]:4000" {
+		t.Errorf("http.addr = %#v, want [::]:4000", got)
+	}
 }
