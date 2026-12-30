@@ -347,29 +347,14 @@ func (b *cacheServerBuilder) BuildPodMonitor() deployer.Builder {
 }
 
 func (b *cacheServerBuilder) generateMainContainerArgs() []string {
+	cacheServer := b.Cluster.Spec.CacheServer
 	return []string{
 		"cache-server", "start",
 		"--config-file", path.Join(constant.GreptimeDBConfigDir, constant.GreptimeDBConfigFileName),
-		"--http-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, b.httpPort()),
-		"--rpc-bind-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, b.rpcPort()),
-		"--rpc-server-addr", common.GetServerAddress(b.Cluster.Spec.EnableIPv6, fmt.Sprintf("$(%s)", deployer.EnvPodIP), b.rpcPort()),
+		"--http-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, cacheServer.HTTPPort),
+		"--rpc-bind-addr", common.GetBindAddress(b.Cluster.Spec.EnableIPv6, cacheServer.RPCPort),
+		"--rpc-server-addr", common.GetServerAddress(b.Cluster.Spec.EnableIPv6, fmt.Sprintf("$(%s)", deployer.EnvPodIP), cacheServer.RPCPort),
 	}
-}
-
-func (b *cacheServerBuilder) rpcPort() int32 {
-	spec := b.Cluster.GetCacheServer()
-	if spec == nil || spec.RPCPort == 0 {
-		return v1alpha1.DefaultCacheServerRPCPort
-	}
-	return spec.RPCPort
-}
-
-func (b *cacheServerBuilder) httpPort() int32 {
-	spec := b.Cluster.GetCacheServer()
-	if spec == nil || spec.HTTPPort == 0 {
-		return v1alpha1.DefaultCacheServerHTTPPort
-	}
-	return spec.HTTPPort
 }
 
 func (b *cacheServerBuilder) generatePodTemplateSpec(spec *v1alpha1.CacheServerSpec) corev1.PodTemplateSpec {
@@ -464,12 +449,12 @@ func (b *cacheServerBuilder) servicePorts() []corev1.ServicePort {
 		{
 			Name:     "rpc",
 			Protocol: corev1.ProtocolTCP,
-			Port:     b.rpcPort(),
+			Port:     b.Cluster.Spec.CacheServer.RPCPort,
 		},
 		{
 			Name:     "http",
 			Protocol: corev1.ProtocolTCP,
-			Port:     b.httpPort(),
+			Port:     b.Cluster.Spec.CacheServer.HTTPPort,
 		},
 	}
 }
@@ -479,12 +464,12 @@ func (b *cacheServerBuilder) containerPorts() []corev1.ContainerPort {
 		{
 			Name:          "rpc",
 			Protocol:      corev1.ProtocolTCP,
-			ContainerPort: b.rpcPort(),
+			ContainerPort: b.Cluster.Spec.CacheServer.RPCPort,
 		},
 		{
 			Name:          "http",
 			Protocol:      corev1.ProtocolTCP,
-			ContainerPort: b.httpPort(),
+			ContainerPort: b.Cluster.Spec.CacheServer.HTTPPort,
 		},
 	}
 }
