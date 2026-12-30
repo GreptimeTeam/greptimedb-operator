@@ -103,9 +103,11 @@ func TestClusterWithCacheServer(ctx context.Context, h *helper.Helper) {
 	cm := new(corev1.ConfigMap)
 	Expect(h.Get(ctx, client.ObjectKey{Namespace: testCluster.Namespace, Name: cacheServerName}, cm)).NotTo(HaveOccurred())
 	configData := cm.Data[constant.GreptimeDBConfigFileName]
-	Expect(configData).To(ContainSubstring(fmt.Sprintf("%s-meta.%s:%d", testCluster.Name, testCluster.Namespace, testCluster.Spec.Meta.RPCPort)))
 	Expect(configData).To(ContainSubstring(`root = "/data/greptimedb"`))
 	Expect(configData).To(ContainSubstring(`availability_zone = "az-a"`))
+	Expect(configData).NotTo(ContainSubstring("metasrv_addrs"))
+	Expect(configData).NotTo(ContainSubstring("[http]"))
+	Expect(configData).NotTo(ContainSubstring("grpc.bind_addr"))
 
 	pm := new(monitoringv1.PodMonitor)
 	Expect(h.Get(ctx, client.ObjectKey{Namespace: testCluster.Namespace, Name: cacheServerName}, pm)).NotTo(HaveOccurred())

@@ -26,33 +26,23 @@ var _ Config = &CacheServerConfig{}
 
 // CacheServerConfig is the configuration for the enterprise cache server.
 type CacheServerConfig struct {
-	MetasrvAddrs         []string `tomlmapping:"metasrv_addrs"`
-	AvailabilityZone     *string  `tomlmapping:"availability_zone"`
-	Weight               *int32   `tomlmapping:"weight"`
-	HeartbeatInterval    *string  `tomlmapping:"heartbeat_interval"`
-	GRPCBindAddr         *string  `tomlmapping:"grpc.bind_addr"`
-	HTTPAddr             *string  `tomlmapping:"http.addr"`
-	StorageRoot          *string  `tomlmapping:"storage.root"`
-	Capacity             *string  `tomlmapping:"limits.capacity"`
-	IndexCapacity        *string  `tomlmapping:"limits.index_capacity"`
-	MaxStaging           *string  `tomlmapping:"limits.max_staging"`
-	MaxObject            *string  `tomlmapping:"limits.max_object"`
-	MaxConcurrentReaders *int32   `tomlmapping:"limits.max_concurrent_readers"`
-	MaxConcurrentWriters *int32   `tomlmapping:"limits.max_concurrent_writers"`
-	WriteIdleTimeout     *string  `tomlmapping:"limits.write_idle_timeout"`
+	AvailabilityZone     *string `tomlmapping:"availability_zone"`
+	Weight               *int32  `tomlmapping:"weight"`
+	HeartbeatInterval    *string `tomlmapping:"heartbeat_interval"`
+	StorageRoot          *string `tomlmapping:"storage.root"`
+	Capacity             *string `tomlmapping:"limits.capacity"`
+	IndexCapacity        *string `tomlmapping:"limits.index_capacity"`
+	MaxStaging           *string `tomlmapping:"limits.max_staging"`
+	MaxObject            *string `tomlmapping:"limits.max_object"`
+	MaxConcurrentReaders *int32  `tomlmapping:"limits.max_concurrent_readers"`
+	MaxConcurrentWriters *int32  `tomlmapping:"limits.max_concurrent_writers"`
+	WriteIdleTimeout     *string `tomlmapping:"limits.write_idle_timeout"`
 
 	// LoggingConfig is the configuration for the logging.
 	LoggingConfig `tomlmapping:",inline"`
 
 	// InputConfig is from config field of cluster spec.
 	InputConfig string
-}
-
-func cacheServerBindAddress(enableIPv6 bool, port int32) string {
-	if enableIPv6 {
-		return fmt.Sprintf("[::]:%d", port)
-	}
-	return fmt.Sprintf("0.0.0.0:%d", port)
 }
 
 func cacheServerStringOr(value, fallback string) string {
@@ -78,25 +68,6 @@ func (c *CacheServerConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBClust
 			return err
 		}
 	}
-
-	metaRPCPort := v1alpha1.DefaultMetaRPCPort
-	if cluster.Spec.Meta != nil && cluster.Spec.Meta.RPCPort != 0 {
-		metaRPCPort = cluster.Spec.Meta.RPCPort
-	}
-	metaServiceName := cluster.Name + "-" + string(v1alpha1.MetaRoleKind)
-	c.MetasrvAddrs = []string{fmt.Sprintf("%s.%s:%d", metaServiceName, cluster.Namespace, metaRPCPort)}
-
-	rpcPort := cacheServerSpec.RPCPort
-	if rpcPort == 0 {
-		rpcPort = v1alpha1.DefaultRPCPort
-	}
-	httpPort := cacheServerSpec.HTTPPort
-	if httpPort == 0 {
-		httpPort = v1alpha1.DefaultHTTPPort
-	}
-
-	c.GRPCBindAddr = ptr.To(cacheServerBindAddress(cluster.Spec.EnableIPv6, rpcPort))
-	c.HTTPAddr = ptr.To(cacheServerBindAddress(cluster.Spec.EnableIPv6, httpPort))
 
 	if cacheServerSpec.AvailabilityZone != "" {
 		c.AvailabilityZone = ptr.To(cacheServerSpec.AvailabilityZone)

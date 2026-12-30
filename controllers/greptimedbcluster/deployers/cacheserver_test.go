@@ -149,18 +149,18 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 
 	cfg := cm.Data[constant.GreptimeDBConfigFileName]
 	for _, want := range []string{
-		`metasrv_addrs = ["test-meta.default:3002"]`,
 		`availability_zone = "az-a"`,
 		`weight = 2`,
-		`[grpc]`,
-		`bind_addr = "0.0.0.0:4001"`,
-		`[http]`,
-		`addr = "0.0.0.0:4000"`,
 		`[storage]`,
 		`root = "/data/greptimedb"`,
 	} {
 		if !strings.Contains(cfg, want) {
 			t.Errorf("config missing %q:\n%s", want, cfg)
+		}
+	}
+	for _, unwanted := range []string{`metasrv_addrs`, `[grpc]`, `bind_addr`, `[http]`, `addr =`} {
+		if strings.Contains(cfg, unwanted) {
+			t.Errorf("config should not contain %q because it is passed via container args:\n%s", unwanted, cfg)
 		}
 	}
 

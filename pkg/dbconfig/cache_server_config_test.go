@@ -82,15 +82,9 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 		}
 	}
 
-	addrs, ok := tree.Get("metasrv_addrs").([]interface{})
-	if !ok || len(addrs) != 1 || addrs[0] != "mycluster-meta.default:3002" {
-		t.Errorf("metasrv_addrs = %#v, want [mycluster-meta.default:3002]", tree.Get("metasrv_addrs"))
-	}
 	check("availability_zone", "az-a")
 	check("weight", int64(3))
 	check("heartbeat_interval", "7s")
-	check("grpc.bind_addr", "0.0.0.0:4101")
-	check("http.addr", "0.0.0.0:4102")
 	check("storage.root", "/data/greptimedb")
 	check("limits.capacity", "128Gi")
 	check("limits.index_capacity", "100Gi")
@@ -99,38 +93,12 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("limits.max_concurrent_readers", int64(32))
 	check("limits.max_concurrent_writers", int64(16))
 	check("limits.write_idle_timeout", "45s")
+	for _, addressKey := range []string{"metasrv_addrs", "grpc.bind_addr", "grpc.server_addr", "http.addr"} {
+		if tree.Has(addressKey) {
+			t.Errorf("%s should be passed via container args, not ConfigMap config", addressKey)
+		}
+	}
 	check("logging.dir", "/var/log/cache-server")
 	check("logging.level", "info")
 	check("logging.log_format", "json")
-}
-
-func TestFromClusterForCacheServerConfigIPv6(t *testing.T) {
-	cluster := &v1alpha1.GreptimeDBCluster{
-		ObjectMeta: metav1.ObjectMeta{Name: "mycluster", Namespace: "default"},
-		Spec: v1alpha1.GreptimeDBClusterSpec{
-			EnableIPv6: true,
-			Meta:       &v1alpha1.MetaSpec{RPCPort: 3002},
-			CacheServer: &v1alpha1.CacheServerSpec{
-				RPCPort:  4001,
-				HTTPPort: 4000,
-			},
-		},
-	}
-	data, err := FromCluster(cluster, cluster.GetCacheServer())
-	if err != nil {
-		t.Fatal(err)
-	}
-	tree, err := toml.Load(string(data))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := tree.Get("grpc.bind_addr"); got != "[::]:4001" {
-		t.Errorf("grpc.bind_addr = %#v, want [::]:4001", got)
-	}
-	if got := tree.Get("http.addr"); got != "[::]:4000" {
-		t.Errorf("http.addr = %#v, want [::]:4000", got)
-	}
-	if got := tree.Get("limits.capacity"); got != v1alpha1.DefaultCacheServerCapacity {
-		t.Errorf("limits.capacity = %#v, want %s", got, v1alpha1.DefaultCacheServerCapacity)
-	}
 }
