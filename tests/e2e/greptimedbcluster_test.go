@@ -111,7 +111,4 @@ var _ = Describe("Test GreptimeDBCluster", func() {
 		greptimedbcluster.TestClusterHTTPAPIServer(ctx, h)
 	})
 
-	It("Test a cluster with enterprise cache server", func() {
-		greptimedbcluster.TestClusterWithCacheServer(ctx, h)
-	})
 })

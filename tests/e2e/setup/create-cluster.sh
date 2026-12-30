@@ -67,13 +67,6 @@ DEFAULT_TIMEOUT=300s
 # The greptimedb image that supports datanode migrating (>= v1.4.0).
 GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-beta.3
 
-# Whether to pull/run the enterprise cache server e2e test and its image.
-E2E_ENABLE_ENTERPRISE=${E2E_ENABLE_ENTERPRISE:-}
-
-# GreptimeDB Enterprise image. It is pushed to the local registry as
-# localhost:${REGISTRY_PORT}/greptime/greptimedb-enterprise:latest for the
-# enterprise cache server e2e test.
-GREPTIMEDB_ENTERPRISE_IMAGE=${GREPTIMEDB_ENTERPRISE_IMAGE:-greptime-registry.cn-hangzhou.cr.aliyuncs.com/x7etk75s/greptimedb-enterprise:ee-9a1285fa7f-20261230-1798616289}
 
 # We always use the latest released vector image for testing.
 VECTOR_IMAGE=timberio/vector:0.49.0-debian
@@ -146,20 +139,6 @@ function pull_greptimedb_image() {
   docker push localhost:${REGISTRY_PORT}/greptime/greptimedb:latest
   docker rmi "$GREPTIMEDB_IMAGE"
   echo -e "${GREEN}<= Greptimedb image is pulled and pushed.${RESET}"
-}
-
-function pull_greptimedb_enterprise_image() {
-  if [ "${E2E_ENABLE_ENTERPRISE}" != "true" ] || [ -z "${GREPTIMEDB_ENTERPRISE_IMAGE}" ]; then
-    echo -e "${GREEN}=> Skip pulling GreptimeDB Enterprise image (E2E_ENABLE_ENTERPRISE=${E2E_ENABLE_ENTERPRISE}).${RESET}"
-    return 0
-  fi
-
-  echo -e "${GREEN}=> Pull and push greptimedb enterprise image...${RESET}"
-  docker pull "${GREPTIMEDB_ENTERPRISE_IMAGE}"
-  docker tag "${GREPTIMEDB_ENTERPRISE_IMAGE}" localhost:${REGISTRY_PORT}/greptime/greptimedb-enterprise:latest
-  docker push localhost:${REGISTRY_PORT}/greptime/greptimedb-enterprise:latest
-  docker rmi "${GREPTIMEDB_ENTERPRISE_IMAGE}"
-  echo -e "${GREEN}<= Greptimedb enterprise image is pulled and pushed.${RESET}"
 }
 
 function pull_vector_image() {
@@ -534,16 +513,12 @@ function main() {
   echo -e "${BLUE}Cluster: ${CLUSTER_NAME}${RESET}"
   echo -e "${BLUE}Kubernetes: ${KUBERNETES_VERSION}${RESET}"
   echo -e "${BLUE}GreptimeDB: ${GREPTIMEDB_IMAGE}${RESET}"
-  if [ "${E2E_ENABLE_ENTERPRISE}" = "true" ]; then
-    echo -e "${BLUE}GreptimeDB Enterprise: ${GREPTIMEDB_ENTERPRISE_IMAGE}${RESET}"
-  fi
 
   check_prerequisites
   start_local_registry
   build_operator_image
   build_initializer_image
   pull_greptimedb_image
-  pull_greptimedb_enterprise_image
   pull_vector_image
   create_kind_cluster
   deploy_cloud_provider_kind

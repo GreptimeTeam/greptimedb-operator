@@ -32,13 +32,3 @@ In the root directory of the project, run the following commands:
 ```console
 make e2e
 ```
-
-The enterprise cache server e2e test (`TestClusterWithCacheServer`) is skipped
-unless `E2E_ENABLE_ENTERPRISE=true` is set. The GreptimeDB Enterprise image is
-defined in `tests/e2e/setup/create-cluster.sh` via `GREPTIMEDB_ENTERPRISE_IMAGE`
-and can be overridden:
-
-```console
-E2E_ENABLE_ENTERPRISE=true make e2e
-GREPTIMEDB_ENTERPRISE_IMAGE=<your-enterprise-image> E2E_ENABLE_ENTERPRISE=true make e2e
-```
