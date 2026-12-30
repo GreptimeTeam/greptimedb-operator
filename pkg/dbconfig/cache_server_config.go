@@ -24,6 +24,26 @@ import (
 
 var _ Config = &CacheServerConfig{}
 
+// CacheServerObjectStoreConfig is the object storage configuration used by the
+// cache server for fallback reads / fills.
+type CacheServerObjectStoreConfig struct {
+	Type                   *string `tomlmapping:"object_store.type"`
+	Bucket                 *string `tomlmapping:"object_store.bucket"`
+	Root                   *string `tomlmapping:"object_store.root"`
+	Region                 *string `tomlmapping:"object_store.region"`
+	Endpoint               *string `tomlmapping:"object_store.endpoint"`
+	AccessKeyID            *string `tomlmapping:"object_store.access_key_id"`
+	SecretAccessKey        *string `tomlmapping:"object_store.secret_access_key"`
+	AccessKeySecret        *string `tomlmapping:"object_store.access_key_secret"`
+	Scope                  *string `tomlmapping:"object_store.scope"`
+	Credential             *string `tomlmapping:"object_store.credential"`
+	Container              *string `tomlmapping:"object_store.container"`
+	AccountName            *string `tomlmapping:"object_store.account_name"`
+	AccountKey             *string `tomlmapping:"object_store.account_key"`
+	EnableVirtualHostStyle *bool   `tomlmapping:"object_store.enable_virtual_host_style"`
+	ProbeOnStartup         *bool   `tomlmapping:"object_store.probe_on_startup"`
+}
+
 // CacheServerConfig is the configuration for the enterprise cache server.
 type CacheServerConfig struct {
 	AvailabilityZone     *string `tomlmapping:"availability_zone"`
@@ -40,11 +60,40 @@ type CacheServerConfig struct {
 	WriteIdleTimeout     *string `tomlmapping:"limits.write_idle_timeout"`
 	ReadIdleTimeout      *string `tomlmapping:"limits.read_idle_timeout"`
 
+	CacheServerObjectStoreConfig `tomlmapping:",inline"`
+
 	// LoggingConfig is the configuration for the logging.
 	LoggingConfig `tomlmapping:",inline"`
 
 	// InputConfig is from config field of cluster spec.
 	InputConfig string
+}
+
+func (c *CacheServerConfig) configureObjectStorage(namespace string, accessor v1alpha1.ObjectStorageProviderAccessor) error {
+	storage := &StorageConfig{}
+	if err := storage.ConfigureObjectStorage(namespace, accessor); err != nil {
+		return err
+	}
+
+	c.Type = storage.StorageType
+	c.Bucket = storage.StorageBucket
+	c.Root = storage.StorageRoot
+	c.Region = storage.StorageRegion
+	c.Endpoint = storage.StorageEndpoint
+	c.AccessKeyID = storage.StorageAccessKeyID
+	c.SecretAccessKey = storage.StorageSecretAccessKey
+	c.AccessKeySecret = storage.StorageAccessKeySecret
+	c.Scope = storage.StorageScope
+	c.Credential = storage.StorageCredential
+	c.Container = storage.Container
+	c.AccountName = storage.AccountName
+	c.AccountKey = storage.AccountKey
+	c.EnableVirtualHostStyle = storage.EnableVirtualHostStyle
+	// Cache server is an optional acceleration path; it should not fail to
+	// start when object storage is temporarily unavailable.
+	c.ProbeOnStartup = ptr.To(false)
+
+	return nil
 }
 
 func cacheServerStringOr(value, fallback string) string {
@@ -88,6 +137,12 @@ func (c *CacheServerConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBClust
 		storageRoot = v1alpha1.DefaultDataHome
 	}
 	c.StorageRoot = ptr.To(storageRoot)
+
+	if objectStorage := cluster.GetObjectStorageProvider(); objectStorage != nil {
+		if err := c.configureObjectStorage(cluster.GetNamespace(), objectStorage); err != nil {
+			return err
+		}
+	}
 
 	limits := cacheServerSpec.Limits
 	if limits == nil {

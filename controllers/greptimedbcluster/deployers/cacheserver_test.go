@@ -62,6 +62,14 @@ func newTestCacheServerCluster() *v1alpha1.GreptimeDBCluster {
 			PrometheusMonitor: &v1alpha1.PrometheusMonitorSpec{
 				Enabled: true,
 			},
+			ObjectStorageProvider: &v1alpha1.ObjectStorageProviderSpec{
+				S3: &v1alpha1.S3Storage{
+					Bucket:   "bucket",
+					Root:     "s3-root",
+					Region:   "us-east-1",
+					Endpoint: "http://s3.example.com",
+				},
+			},
 		},
 	}
 	_ = cluster.SetDefaults()
@@ -153,6 +161,11 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		`weight = 2`,
 		`max_concurrent_fills = 4`,
 		`read_idle_timeout = "30s"`,
+		`[object_store]`,
+		`type = "S3"`,
+		`bucket = "bucket"`,
+		`root = "s3-root"`,
+		`probe_on_startup = false`,
 		`[storage]`,
 		`root = "/data/greptimedb"`,
 	} {

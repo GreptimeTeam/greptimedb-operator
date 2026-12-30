@@ -105,6 +105,10 @@ func TestClusterWithCacheServer(ctx context.Context, h *helper.Helper) {
 	configData := cm.Data[constant.GreptimeDBConfigFileName]
 	Expect(configData).To(ContainSubstring(`root = "/data/greptimedb"`))
 	Expect(configData).To(ContainSubstring(`availability_zone = "az-a"`))
+	Expect(configData).To(ContainSubstring("[object_store]"))
+	Expect(configData).To(ContainSubstring(`type = "S3"`))
+	Expect(configData).To(ContainSubstring(`bucket = "greptimedb-bucket"`))
+	Expect(configData).To(ContainSubstring(`probe_on_startup = false`))
 	Expect(configData).NotTo(ContainSubstring("metasrv_addrs"))
 	Expect(configData).NotTo(ContainSubstring("[http]"))
 	Expect(configData).NotTo(ContainSubstring("grpc.bind_addr"))

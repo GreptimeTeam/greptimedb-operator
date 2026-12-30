@@ -25,10 +25,26 @@ import (
 )
 
 func TestFromClusterForCacheServerConfig(t *testing.T) {
+	defer stubGetSecretsData(t, map[string]map[string]string{
+		"default/s3-credentials": {
+			"access-key-id":     "test-ak",
+			"secret-access-key": "test-sk",
+		},
+	})()
+
 	cluster := &v1alpha1.GreptimeDBCluster{
 		ObjectMeta: metav1.ObjectMeta{Name: "mycluster", Namespace: "default"},
 		Spec: v1alpha1.GreptimeDBClusterSpec{
 			ConfigMergeStrategy: v1alpha1.ConfigMergeStrategyOperatorFirst,
+			ObjectStorageProvider: &v1alpha1.ObjectStorageProviderSpec{
+				S3: &v1alpha1.S3Storage{
+					Bucket:     "my-bucket",
+					Root:       "my-root",
+					Region:     "us-east-1",
+					Endpoint:   "http://s3.example.com",
+					SecretName: "s3-credentials",
+				},
+			},
 			Meta: &v1alpha1.MetaSpec{
 				RPCPort: 3002,
 			},
@@ -88,6 +104,14 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("weight", int64(3))
 	check("heartbeat_interval", "7s")
 	check("storage.root", "/data/greptimedb")
+	check("object_store.type", "S3")
+	check("object_store.bucket", "my-bucket")
+	check("object_store.root", "my-root")
+	check("object_store.region", "us-east-1")
+	check("object_store.endpoint", "http://s3.example.com")
+	check("object_store.access_key_id", "test-ak")
+	check("object_store.secret_access_key", "test-sk")
+	check("object_store.probe_on_startup", false)
 	check("limits.capacity", "128GiB")
 	check("limits.index_capacity", "100GiB")
 	check("limits.max_staging", "20GiB")
