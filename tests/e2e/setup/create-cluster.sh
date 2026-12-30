@@ -69,9 +69,8 @@ GREPTIMEDB_IMAGE=greptime/greptimedb:v1.4.0-beta.3
 
 # GreptimeDB Enterprise image. It is pushed to the local registry as
 # localhost:${REGISTRY_PORT}/greptime/greptimedb-enterprise:latest for the
-# enterprise cache server e2e test. Set it explicitly to an empty string to
-# skip pulling the private enterprise image (e.g. when credentials are absent).
-GREPTIMEDB_ENTERPRISE_IMAGE=${GREPTIMEDB_ENTERPRISE_IMAGE-greptime-registry.cn-hangzhou.cr.aliyuncs.com/x7etk75s/greptimedb-enterprise:ee-9a1285fa7f-20261230-1798616289}
+# enterprise cache server e2e test.
+GREPTIMEDB_ENTERPRISE_IMAGE=${GREPTIMEDB_ENTERPRISE_IMAGE:-greptime-registry.cn-hangzhou.cr.aliyuncs.com/x7etk75s/greptimedb-enterprise:ee-9a1285fa7f-20261230-1798616289}
 
 # We always use the latest released vector image for testing.
 VECTOR_IMAGE=timberio/vector:0.49.0-debian
