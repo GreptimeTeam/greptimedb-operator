@@ -249,16 +249,61 @@ type PluginConfig struct {
 }
 
 // ConfigureRemoteCache appends the enterprise remote cache client plugin when enabled.
-func (c *PluginConfig) ConfigureRemoteCache(enable bool, availabilityZone string) {
+func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec, defaultEnable bool, defaultAvailabilityZone string) {
+	enable := defaultEnable
+	if spec != nil && spec.Enable != nil {
+		enable = *spec.Enable
+	}
 	if !enable {
 		return
 	}
 
+	availabilityZone := defaultAvailabilityZone
+	refreshInterval := v1alpha1.DefaultRemoteCacheRefreshInterval
+	maxStaleness := v1alpha1.DefaultRemoteCacheMaxStaleness
+	neighborhoodSize := v1alpha1.DefaultRemoteCacheNeighborhoodSize
+	batchSize := v1alpha1.DefaultRemoteCacheBatchSize
+	connectTimeout := v1alpha1.DefaultRemoteCacheConnectTimeout
+	requestTimeout := v1alpha1.DefaultRemoteCacheRequestTimeout
+
+	if spec != nil {
+		if spec.AvailabilityZone != "" {
+			availabilityZone = spec.AvailabilityZone
+		}
+		if spec.RefreshInterval != "" {
+			refreshInterval = spec.RefreshInterval
+		}
+		if spec.MaxStaleness != "" {
+			maxStaleness = spec.MaxStaleness
+		}
+		if spec.NeighborhoodSize != nil {
+			neighborhoodSize = *spec.NeighborhoodSize
+		}
+		if spec.BatchSize != nil {
+			batchSize = *spec.BatchSize
+		}
+		if spec.ConnectTimeout != "" {
+			connectTimeout = spec.ConnectTimeout
+		}
+		if spec.RequestTimeout != "" {
+			requestTimeout = spec.RequestTimeout
+		}
+	}
+
 	remoteCache := map[string]interface{}{
-		"enable": true,
+		"enable":            true,
+		"refresh_interval":  refreshInterval,
+		"max_staleness":     maxStaleness,
+		"neighborhood_size": int64(neighborhoodSize),
+		"batch_size":        int64(batchSize),
+		"connect_timeout":   connectTimeout,
+		"request_timeout":   requestTimeout,
 	}
 	if availabilityZone != "" {
 		remoteCache["availability_zone"] = availabilityZone
+	}
+	if spec != nil && spec.ReadThrough != nil {
+		remoteCache["read_through"] = *spec.ReadThrough
 	}
 
 	c.Plugins = append(c.Plugins, map[string]interface{}{

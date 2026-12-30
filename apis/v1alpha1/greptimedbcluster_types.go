@@ -275,6 +275,65 @@ func (in *MetaSpec) IsEnableRegionFailover() bool {
 	return in != nil && in.EnableRegionFailover != nil && *in.EnableRegionFailover
 }
 
+// RemoteCacheSpec configures the enterprise experimental_remote_cache plugin
+// used by datanode and frontend instances to access Cache Servers discovered
+// through Metasrv.
+type RemoteCacheSpec struct {
+	// Enable enables the remote cache client plugin. For datanode it defaults
+	// to true when spec.cacheServer is configured and enabled; for frontend it
+	// defaults to false.
+	// +optional
+	Enable *bool `json:"enable,omitempty"`
+
+	// AvailabilityZone selects Cache Servers in this exact availability zone.
+	// When empty, spec.cacheServer.availabilityZone is used.
+	// +optional
+	AvailabilityZone string `json:"availabilityZone,omitempty"`
+
+	// ReadThrough allows datanode query misses to fetch ranges through the
+	// Cache Server and populate the cache asynchronously. It only takes effect
+	// on datanodes in GreptimeDB Enterprise versions that support it.
+	// +optional
+	ReadThrough *bool `json:"readThrough,omitempty"`
+
+	// RefreshInterval is how often the client refreshes the same-zone Cache
+	// Server list from Metasrv. Defaults to 5s.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	RefreshInterval string `json:"refreshInterval,omitempty"`
+
+	// MaxStaleness is the maximum time the old Cache Server list remains usable
+	// when refresh fails. It must be greater than RefreshInterval. Defaults to 60s.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	MaxStaleness string `json:"maxStaleness,omitempty"`
+
+	// NeighborhoodSize is the maximum number of candidate Cache Servers
+	// considered for each routing key. Defaults to 3.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	NeighborhoodSize *int32 `json:"neighborhoodSize,omitempty"`
+
+	// BatchSize is the maximum number of slices in one GetItems request, in
+	// the range 1 to 64. Defaults to 32.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	BatchSize *int32 `json:"batchSize,omitempty"`
+
+	// ConnectTimeout is the timeout for establishing a connection to a Cache
+	// Server. Defaults to 20ms.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	ConnectTimeout string `json:"connectTimeout,omitempty"`
+
+	// RequestTimeout is the timeout for a unary RPC or each wait for stream
+	// progress. Defaults to 200ms.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	RequestTimeout string `json:"requestTimeout,omitempty"`
+}
+
 // FrontendSpec is the specification for frontend component.
 type FrontendSpec struct {
 	ComponentSpec `json:",inline"`
@@ -346,10 +405,10 @@ type FrontendSpec struct {
 	// +optional
 	EnableObjectStorage *bool `json:"enableObjectStorage,omitempty"`
 
-	// EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin
-	// for frontend instances. It defaults to false.
+	// RemoteCache configures the enterprise experimental_remote_cache plugin for
+	// frontend instances. It is disabled by default.
 	// +optional
-	EnableRemoteCache *bool `json:"enableRemoteCache,omitempty"`
+	RemoteCache *RemoteCacheSpec `json:"remoteCache,omitempty"`
 
 	// AuditLog configures audit logging for the frontend
 	// This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions.
@@ -397,10 +456,10 @@ func (in *FrontendSpec) ShouldInjectObjectStorage() bool {
 	return in != nil && in.EnableObjectStorage != nil && *in.EnableObjectStorage
 }
 
-// GetEnableRemoteCache returns whether the enterprise remote cache plugin is enabled for the frontend.
-func (in *FrontendSpec) GetEnableRemoteCache() *bool {
+// GetRemoteCache returns the remote cache configuration of the frontend.
+func (in *FrontendSpec) GetRemoteCache() *RemoteCacheSpec {
 	if in != nil {
-		return in.EnableRemoteCache
+		return in.RemoteCache
 	}
 	return nil
 }
@@ -540,11 +599,11 @@ type DatanodeSpec struct {
 	// +optional
 	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
 
-	// EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin
-	// for datanode instances. It defaults to true when spec.cacheServer is configured and enabled,
-	// and false otherwise.
+	// RemoteCache configures the enterprise experimental_remote_cache plugin for
+	// datanode instances. It is enabled by default when spec.cacheServer is
+	// configured and enabled.
 	// +optional
-	EnableRemoteCache *bool `json:"enableRemoteCache,omitempty"`
+	RemoteCache *RemoteCacheSpec `json:"remoteCache,omitempty"`
 }
 
 var _ RoleSpec = &DatanodeSpec{}
@@ -610,10 +669,10 @@ func (in *DatanodeSpec) GetStartNodeID() *int32 {
 	return nil
 }
 
-// GetEnableRemoteCache returns whether the enterprise remote cache plugin is enabled for the datanode.
-func (in *DatanodeSpec) GetEnableRemoteCache() *bool {
+// GetRemoteCache returns the remote cache configuration of the datanode.
+func (in *DatanodeSpec) GetRemoteCache() *RemoteCacheSpec {
 	if in != nil {
-		return in.EnableRemoteCache
+		return in.RemoteCache
 	}
 	return nil
 }

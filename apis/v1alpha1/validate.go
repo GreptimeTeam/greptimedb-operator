@@ -147,6 +147,10 @@ func (in *GreptimeDBCluster) validateFrontend() error {
 		return fmt.Errorf("invalid frontend toml config: '%v'", err)
 	}
 
+	if err := validateRemoteCache("frontend.remoteCache", in.GetFrontend().GetRemoteCache()); err != nil {
+		return err
+	}
+
 	return nil
 }
 
@@ -158,6 +162,10 @@ func (in *GreptimeDBCluster) validateFrontendGroups() error {
 
 		if err := validateTomlConfig(frontend.GetConfig()); err != nil {
 			return fmt.Errorf("invalid frontend toml config: '%v'", err)
+		}
+
+		if err := validateRemoteCache(fmt.Sprintf("frontendGroups[%s].remoteCache", frontend.GetName()), frontend.GetRemoteCache()); err != nil {
+			return err
 		}
 	}
 
@@ -176,6 +184,10 @@ func (in *GreptimeDBCluster) validateDatanodeGroups() error {
 
 		if err := validateTomlConfig(datanode.GetConfig()); err != nil {
 			return fmt.Errorf("invalid datanode toml config: '%v'", err)
+		}
+
+		if err := validateRemoteCache("datanodeGroups[].remoteCache", datanode.GetRemoteCache()); err != nil {
+			return err
 		}
 	}
 
@@ -237,6 +249,65 @@ func (in *GreptimeDBCluster) validateDatanode() error {
 	if err := validateTomlConfig(in.GetDatanode().GetConfig()); err != nil {
 		return fmt.Errorf("invalid datanode toml config: '%v'", err)
 	}
+
+	if err := validateRemoteCache("datanode.remoteCache", in.GetDatanode().GetRemoteCache()); err != nil {
+		return err
+	}
+	return nil
+}
+
+func validateRemoteCache(field string, spec *RemoteCacheSpec) error {
+	if spec == nil {
+		return nil
+	}
+
+	if strings.TrimSpace(spec.AvailabilityZone) != spec.AvailabilityZone {
+		return fmt.Errorf("%s.availabilityZone must not have leading or trailing whitespace", field)
+	}
+
+	refreshInterval := spec.RefreshInterval
+	if refreshInterval == "" {
+		refreshInterval = DefaultRemoteCacheRefreshInterval
+	}
+	maxStaleness := spec.MaxStaleness
+	if maxStaleness == "" {
+		maxStaleness = DefaultRemoteCacheMaxStaleness
+	}
+	connectTimeout := spec.ConnectTimeout
+	if connectTimeout == "" {
+		connectTimeout = DefaultRemoteCacheConnectTimeout
+	}
+	requestTimeout := spec.RequestTimeout
+	if requestTimeout == "" {
+		requestTimeout = DefaultRemoteCacheRequestTimeout
+	}
+
+	for _, item := range []struct {
+		name  string
+		value string
+	}{
+		{"refreshInterval", refreshInterval},
+		{"maxStaleness", maxStaleness},
+		{"connectTimeout", connectTimeout},
+		{"requestTimeout", requestTimeout},
+	} {
+		if err := validatePositiveDuration(field+"."+item.name, item.value); err != nil {
+			return err
+		}
+	}
+	refreshDuration, _ := time.ParseDuration(refreshInterval)
+	maxStalenessDuration, _ := time.ParseDuration(maxStaleness)
+	if maxStalenessDuration <= refreshDuration {
+		return fmt.Errorf("%s.maxStaleness must be greater than refreshInterval", field)
+	}
+
+	if spec.NeighborhoodSize != nil && *spec.NeighborhoodSize <= 0 {
+		return fmt.Errorf("%s.neighborhoodSize must be greater than zero", field)
+	}
+	if spec.BatchSize != nil && (*spec.BatchSize < 1 || *spec.BatchSize > 64) {
+		return fmt.Errorf("%s.batchSize must be between 1 and 64", field)
+	}
+
 	return nil
 }
 

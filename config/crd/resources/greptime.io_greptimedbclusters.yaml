@@ -7103,8 +7103,6 @@ spec:
                 properties:
                   config:
                     type: string
-                  enableRemoteCache:
-                    type: boolean
                   httpPort:
                     format: int32
                     maximum: 65535
@@ -10627,6 +10625,36 @@ spec:
                     type: object
                   name:
                     type: string
+                  remoteCache:
+                    properties:
+                      availabilityZone:
+                        type: string
+                      batchSize:
+                        format: int32
+                        maximum: 64
+                        minimum: 1
+                        type: integer
+                      connectTimeout:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      enable:
+                        type: boolean
+                      maxStaleness:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      neighborhoodSize:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      readThrough:
+                        type: boolean
+                      refreshInterval:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      requestTimeout:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                    type: object
                   replicas:
                     format: int32
                     minimum: 0
@@ -14152,8 +14180,6 @@ spec:
                   properties:
                     config:
                       type: string
-                    enableRemoteCache:
-                      type: boolean
                     httpPort:
                       format: int32
                       maximum: 65535
@@ -17676,6 +17702,36 @@ spec:
                       type: object
                     name:
                       type: string
+                    remoteCache:
+                      properties:
+                        availabilityZone:
+                          type: string
+                        batchSize:
+                          format: int32
+                          maximum: 64
+                          minimum: 1
+                          type: integer
+                        connectTimeout:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                        enable:
+                          type: boolean
+                        maxStaleness:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                        neighborhoodSize:
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        readThrough:
+                          type: boolean
+                        refreshInterval:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                        requestTimeout:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                      type: object
                     replicas:
                       format: int32
                       minimum: 0
@@ -24757,8 +24813,6 @@ spec:
                     type: boolean
                   enableObjectStorage:
                     type: boolean
-                  enableRemoteCache:
-                    type: boolean
                   httpApiServerPort:
                     format: int32
                     maximum: 65535
@@ -24818,6 +24872,36 @@ spec:
                     maximum: 65535
                     minimum: 0
                     type: integer
+                  remoteCache:
+                    properties:
+                      availabilityZone:
+                        type: string
+                      batchSize:
+                        format: int32
+                        maximum: 64
+                        minimum: 1
+                        type: integer
+                      connectTimeout:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      enable:
+                        type: boolean
+                      maxStaleness:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      neighborhoodSize:
+                        format: int32
+                        minimum: 1
+                        type: integer
+                      readThrough:
+                        type: boolean
+                      refreshInterval:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                      requestTimeout:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                        type: string
+                    type: object
                   replicas:
                     format: int32
                     minimum: 0
@@ -28397,8 +28481,6 @@ spec:
                       type: boolean
                     enableObjectStorage:
                       type: boolean
-                    enableRemoteCache:
-                      type: boolean
                     httpApiServerPort:
                       format: int32
                       maximum: 65535
@@ -28458,6 +28540,36 @@ spec:
                       maximum: 65535
                       minimum: 0
                       type: integer
+                    remoteCache:
+                      properties:
+                        availabilityZone:
+                          type: string
+                        batchSize:
+                          format: int32
+                          maximum: 64
+                          minimum: 1
+                          type: integer
+                        connectTimeout:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                        enable:
+                          type: boolean
+                        maxStaleness:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                        neighborhoodSize:
+                          format: int32
+                          minimum: 1
+                          type: integer
+                        readThrough:
+                          type: boolean
+                        refreshInterval:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                        requestTimeout:
+                          pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
+                          type: string
+                      type: object
                     replicas:
                       format: int32
                       minimum: 0

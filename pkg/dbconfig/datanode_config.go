@@ -87,11 +87,7 @@ func (c *DatanodeConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
-	remoteCacheEnabled := cacheServerEnabled(cluster)
-	if enable := datanodeSpec.GetEnableRemoteCache(); enable != nil {
-		remoteCacheEnabled = *enable
-	}
-	c.ConfigureRemoteCache(remoteCacheEnabled, cacheServerAvailabilityZone(cluster))
+	c.ConfigureRemoteCache(datanodeSpec.GetRemoteCache(), cacheServerEnabled(cluster), cacheServerAvailabilityZone(cluster))
 
 	c.ConfigureLogging(datanodeSpec.GetLogging())
 	c.ConfigureTracing(datanodeSpec.GetTracing())

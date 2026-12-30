@@ -143,6 +143,24 @@ const (
 	// DefaultCacheServerReadIdleTimeout is the default read idle timeout for the cache server.
 	DefaultCacheServerReadIdleTimeout = "30s"
 
+	// DefaultRemoteCacheRefreshInterval is the default refresh interval for remote cache discovery.
+	DefaultRemoteCacheRefreshInterval = "5s"
+
+	// DefaultRemoteCacheMaxStaleness is the default max staleness for remote cache discovery.
+	DefaultRemoteCacheMaxStaleness = "60s"
+
+	// DefaultRemoteCacheNeighborhoodSize is the default neighborhood size for remote cache routing.
+	DefaultRemoteCacheNeighborhoodSize int32 = 3
+
+	// DefaultRemoteCacheBatchSize is the default batch size for remote cache reads.
+	DefaultRemoteCacheBatchSize int32 = 32
+
+	// DefaultRemoteCacheConnectTimeout is the default connect timeout for remote cache clients.
+	DefaultRemoteCacheConnectTimeout = "20ms"
+
+	// DefaultRemoteCacheRequestTimeout is the default request timeout for remote cache clients.
+	DefaultRemoteCacheRequestTimeout = "200ms"
+
 	// DefaultCacheServerFileStorageName is the default file storage name for the cache server.
 	DefaultCacheServerFileStorageName = "data"
 

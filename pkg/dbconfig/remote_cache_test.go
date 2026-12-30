@@ -15,6 +15,7 @@
 package dbconfig
 
 import (
+	"strings"
 	"testing"
 
 	"github.com/pelletier/go-toml"
@@ -71,11 +72,23 @@ func TestDatanodeRemoteCacheDefaultEnabledWithCacheServer(t *testing.T) {
 	if plugin == nil {
 		t.Fatalf("expected experimental_remote_cache plugin, got:\n%s", string(data))
 	}
-	if got := plugin.Get("enable"); got != true {
-		t.Fatalf("enable = %#v, want true", got)
+	checks := map[string]interface{}{
+		"enable":            true,
+		"availability_zone": "az-a",
+		"refresh_interval":  "5s",
+		"max_staleness":     "60s",
+		"neighborhood_size": int64(3),
+		"batch_size":        int64(32),
+		"connect_timeout":   "20ms",
+		"request_timeout":   "200ms",
 	}
-	if got := plugin.Get("availability_zone"); got != "az-a" {
-		t.Fatalf("availability_zone = %#v, want az-a", got)
+	for key, want := range checks {
+		if got := plugin.Get(key); got != want {
+			t.Errorf("%s = %#v, want %#v", key, got, want)
+		}
+	}
+	if plugin.Has("read_through") {
+		t.Errorf("read_through should be omitted when not configured")
 	}
 }
 
@@ -98,7 +111,9 @@ func TestDatanodeRemoteCacheDisabledWithoutCacheServer(t *testing.T) {
 
 func TestDatanodeRemoteCacheExplicitDisable(t *testing.T) {
 	cluster := newRemoteCacheTestCluster()
-	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{EnableRemoteCache: ptr.To(false)}
+	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{
+		RemoteCache: &v1alpha1.RemoteCacheSpec{Enable: ptr.To(false)},
+	}
 
 	data, err := FromCluster(cluster, cluster.GetDatanode())
 	if err != nil {
@@ -109,11 +124,54 @@ func TestDatanodeRemoteCacheExplicitDisable(t *testing.T) {
 	}
 }
 
+func TestDatanodeRemoteCacheFullConfiguration(t *testing.T) {
+	cluster := newRemoteCacheTestCluster()
+	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{
+		RemoteCache: &v1alpha1.RemoteCacheSpec{
+			Enable:           ptr.To(true),
+			AvailabilityZone: "az-b",
+			ReadThrough:      ptr.To(true),
+			RefreshInterval:  "2s",
+			MaxStaleness:     "30s",
+			NeighborhoodSize: ptr.To(int32(2)),
+			BatchSize:        ptr.To(int32(16)),
+			ConnectTimeout:   "75ms",
+			RequestTimeout:   "1s",
+		},
+	}
+
+	data, err := FromCluster(cluster, cluster.GetDatanode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := findRemoteCachePlugin(t, data)
+	if plugin == nil {
+		t.Fatalf("expected experimental_remote_cache plugin, got:\n%s", string(data))
+	}
+	checks := map[string]interface{}{
+		"enable":            true,
+		"availability_zone": "az-b",
+		"read_through":      true,
+		"refresh_interval":  "2s",
+		"max_staleness":     "30s",
+		"neighborhood_size": int64(2),
+		"batch_size":        int64(16),
+		"connect_timeout":   "75ms",
+		"request_timeout":   "1s",
+	}
+	for key, want := range checks {
+		if got := plugin.Get(key); got != want {
+			t.Errorf("%s = %#v, want %#v", key, got, want)
+		}
+	}
+}
+
 func TestDatanodeRemoteCachePreservesUserPlugin(t *testing.T) {
 	userConfig := `[[plugins]]
 [plugins.experimental_remote_cache]
 enable = false
 availability_zone = "custom-az"
+read_through = true
 `
 	cluster := newRemoteCacheTestCluster()
 	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{
@@ -133,6 +191,9 @@ availability_zone = "custom-az"
 	}
 	if got := plugin.Get("availability_zone"); got != "custom-az" {
 		t.Fatalf("availability_zone = %#v, want custom-az", got)
+	}
+	if got := plugin.Get("read_through"); got != true {
+		t.Fatalf("read_through = %#v, want user value true", got)
 	}
 	tree, err := toml.Load(string(data))
 	if err != nil {
@@ -160,7 +221,8 @@ mem_threshold_on_create = "unlimited"
 	if plugin := findRemoteCachePlugin(t, data); plugin == nil {
 		t.Fatalf("expected remote cache plugin alongside user plugin, got:\n%s", string(data))
 	}
-	if got := string(data); !containsAll(got, []string{"experimental_sketch_index", "experimental_remote_cache"}) {
+	got := string(data)
+	if !strings.Contains(got, "experimental_sketch_index") || !strings.Contains(got, "experimental_remote_cache") {
 		t.Fatalf("expected both plugins in generated config:\n%s", got)
 	}
 }
@@ -180,7 +242,15 @@ func TestFrontendRemoteCacheDisabledByDefault(t *testing.T) {
 
 func TestFrontendRemoteCacheCanBeEnabled(t *testing.T) {
 	cluster := newRemoteCacheTestCluster()
-	cluster.Spec.Frontend = &v1alpha1.FrontendSpec{EnableRemoteCache: ptr.To(true)}
+	cluster.Spec.Frontend = &v1alpha1.FrontendSpec{
+		RemoteCache: &v1alpha1.RemoteCacheSpec{
+			Enable:           ptr.To(true),
+			RefreshInterval:  "2s",
+			MaxStaleness:     "30s",
+			NeighborhoodSize: ptr.To(int32(2)),
+			BatchSize:        ptr.To(int32(16)),
+		},
+	}
 
 	data, err := FromCluster(cluster, cluster.GetFrontend())
 	if err != nil {
@@ -190,28 +260,19 @@ func TestFrontendRemoteCacheCanBeEnabled(t *testing.T) {
 	if plugin == nil {
 		t.Fatalf("expected frontend experimental_remote_cache plugin:\n%s", string(data))
 	}
-	if got := plugin.Get("enable"); got != true {
-		t.Fatalf("enable = %#v, want true", got)
+	checks := map[string]interface{}{
+		"enable":            true,
+		"availability_zone": "az-a",
+		"refresh_interval":  "2s",
+		"max_staleness":     "30s",
+		"neighborhood_size": int64(2),
+		"batch_size":        int64(16),
+		"connect_timeout":   "20ms",
+		"request_timeout":   "200ms",
 	}
-	if got := plugin.Get("availability_zone"); got != "az-a" {
-		t.Fatalf("availability_zone = %#v, want az-a", got)
-	}
-}
-
-func containsAll(s string, substrings []string) bool {
-	for _, sub := range substrings {
-		if !contains(s, sub) {
-			return false
+	for key, want := range checks {
+		if got := plugin.Get(key); got != want {
+			t.Errorf("%s = %#v, want %#v", key, got, want)
 		}
 	}
-	return true
-}
-
-func contains(s, sub string) bool {
-	for i := 0; i+len(sub) <= len(s); i++ {
-		if s[i:i+len(sub)] == sub {
-			return true
-		}
-	}
-	return false
 }

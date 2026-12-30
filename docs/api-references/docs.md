@@ -340,7 +340,7 @@ _Appears in:_
 | `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
 | `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. |  |  |
-| `enableRemoteCache` _boolean_ | EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin<br />for datanode instances. It defaults to true when spec.cacheServer is configured and enabled,<br />and false otherwise. |  |  |
+| `remoteCache` _[RemoteCacheSpec](#remotecachespec)_ | RemoteCache configures the enterprise experimental_remote_cache plugin for<br />datanode instances. It is enabled by default when spec.cacheServer is<br />configured and enabled. |  |  |
 
 
 #### DatanodeStatus
@@ -502,7 +502,7 @@ _Appears in:_
 | `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy. |  |  |
 | `slowQuery` _[SlowQuery](#slowquery)_ | SlowQuery is the slow query configuration. |  |  |
 | `enableObjectStorage` _boolean_ | EnableObjectStorage indicates whether to inject object storage configurations into frontend instances.<br />If true, the object storage configurations from the cluster will be injected into the frontend config.<br />Default to false. |  |  |
-| `enableRemoteCache` _boolean_ | EnableRemoteCache indicates whether to enable the enterprise experimental_remote_cache plugin<br />for frontend instances. It defaults to false. |  |  |
+| `remoteCache` _[RemoteCacheSpec](#remotecachespec)_ | RemoteCache configures the enterprise experimental_remote_cache plugin for<br />frontend instances. It is disabled by default. |  |  |
 | `auditLog` _[AuditLogSpec](#auditlogspec)_ | AuditLog configures audit logging for the frontend<br />This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions. |  |  |
 
 
@@ -1213,6 +1213,33 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `fs` _[FileStorage](#filestorage)_ | FileStorage is the file storage configuration for the raft-engine WAL.<br />If the file storage is not specified, WAL will use DatanodeStorageSpec. |  |  |
+
+
+#### RemoteCacheSpec
+
+
+
+RemoteCacheSpec configures the enterprise experimental_remote_cache plugin
+used by datanode and frontend instances to access Cache Servers discovered
+through Metasrv.
+
+
+
+_Appears in:_
+- [DatanodeSpec](#datanodespec)
+- [FrontendSpec](#frontendspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enable` _boolean_ | Enable enables the remote cache client plugin. For datanode it defaults<br />to true when spec.cacheServer is configured and enabled; for frontend it<br />defaults to false. |  |  |
+| `availabilityZone` _string_ | AvailabilityZone selects Cache Servers in this exact availability zone.<br />When empty, spec.cacheServer.availabilityZone is used. |  |  |
+| `readThrough` _boolean_ | ReadThrough allows datanode query misses to fetch ranges through the<br />Cache Server and populate the cache asynchronously. It only takes effect<br />on datanodes in GreptimeDB Enterprise versions that support it. |  |  |
+| `refreshInterval` _string_ | RefreshInterval is how often the client refreshes the same-zone Cache<br />Server list from Metasrv. Defaults to 5s. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `maxStaleness` _string_ | MaxStaleness is the maximum time the old Cache Server list remains usable<br />when refresh fails. It must be greater than RefreshInterval. Defaults to 60s. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `neighborhoodSize` _integer_ | NeighborhoodSize is the maximum number of candidate Cache Servers<br />considered for each routing key. Defaults to 3. |  | Minimum: 1 <br /> |
+| `batchSize` _integer_ | BatchSize is the maximum number of slices in one GetItems request, in<br />the range 1 to 64. Defaults to 32. |  | Maximum: 64 <br />Minimum: 1 <br /> |
+| `connectTimeout` _string_ | ConnectTimeout is the timeout for establishing a connection to a Cache<br />Server. Defaults to 20ms. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `requestTimeout` _string_ | RequestTimeout is the timeout for a unary RPC or each wait for stream<br />progress. Defaults to 200ms. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
 
 
 

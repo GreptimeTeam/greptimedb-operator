@@ -10,7 +10,8 @@ spec:
   frontend:
     replicas: 1
     # Remote cache client is disabled on frontend by default; uncomment to enable it.
-    # enableRemoteCache: true
+    # remoteCache:
+    #   enable: true
   meta:
     replicas: 1
     backendStorage:
@@ -20,8 +21,15 @@ spec:
   datanode:
     replicas: 2
     # Remote cache client is enabled by default when cacheServer is configured.
-    # Set enableRemoteCache to false to opt out, or configure it via datanode.config.
-    enableRemoteCache: true
+    remoteCache:
+      enable: true
+      readThrough: false
+      refreshInterval: 5s
+      maxStaleness: 60s
+      neighborhoodSize: 3
+      batchSize: 32
+      connectTimeout: 20ms
+      requestTimeout: 200ms
   cacheServer:
     replicas: 2
     availabilityZone: az-a
