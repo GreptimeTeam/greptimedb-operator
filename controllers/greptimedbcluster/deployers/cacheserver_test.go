@@ -153,6 +153,8 @@ func TestCacheServerGenerateObjects(t *testing.T) {
 		`weight = 2`,
 		`[http]`,
 		`addr = "0.0.0.0:4000"`,
+		`max_concurrent_fills = 4`,
+		`read_idle_timeout = "30s"`,
 		`[storage]`,
 		`root = "/data/greptimedb"`,
 	} {

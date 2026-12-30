@@ -134,8 +134,14 @@ const (
 	// DefaultCacheServerMaxConcurrentWriters is the default max concurrent writers for the cache server.
 	DefaultCacheServerMaxConcurrentWriters int32 = 64
 
+	// DefaultCacheServerMaxConcurrentFills is the default max concurrent background fills for the cache server.
+	DefaultCacheServerMaxConcurrentFills int32 = 4
+
 	// DefaultCacheServerWriteIdleTimeout is the default write idle timeout for the cache server.
 	DefaultCacheServerWriteIdleTimeout = "30s"
+
+	// DefaultCacheServerReadIdleTimeout is the default read idle timeout for the cache server.
+	DefaultCacheServerReadIdleTimeout = "30s"
 
 	// DefaultCacheServerFileStorageName is the default file storage name for the cache server.
 	DefaultCacheServerFileStorageName = "data"

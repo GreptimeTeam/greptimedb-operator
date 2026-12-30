@@ -712,10 +712,22 @@ type CacheServerLimitsSpec struct {
 	// +kubebuilder:validation:Minimum=1
 	MaxConcurrentWriters *int32 `json:"maxConcurrentWriters,omitempty"`
 
+	// MaxConcurrentFills is the maximum number of concurrent background fills.
+	// Fills also consume local write slots and staging space.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxConcurrentFills *int32 `json:"maxConcurrentFills,omitempty"`
+
 	// WriteIdleTimeout is the maximum wait time for the next write frame.
 	// +optional
 	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
 	WriteIdleTimeout string `json:"writeIdleTimeout,omitempty"`
+
+	// ReadIdleTimeout is the maximum wait time for an object storage response
+	// or the next data block during reads.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	ReadIdleTimeout string `json:"readIdleTimeout,omitempty"`
 }
 
 // CacheServerStorageSpec configures the local cache directory of the cache server.

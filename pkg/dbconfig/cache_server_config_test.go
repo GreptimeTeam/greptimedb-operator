@@ -53,7 +53,9 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 					MaxObject:            "10GiB",
 					MaxConcurrentReaders: ptr.To(int32(32)),
 					MaxConcurrentWriters: ptr.To(int32(16)),
+					MaxConcurrentFills:   ptr.To(int32(8)),
 					WriteIdleTimeout:     "45s",
+					ReadIdleTimeout:      "40s",
 				},
 				Storage: &v1alpha1.CacheServerStorageSpec{
 					FileStorage: &v1alpha1.FileStorage{
@@ -93,7 +95,9 @@ func TestFromClusterForCacheServerConfig(t *testing.T) {
 	check("limits.max_object", "10GiB")
 	check("limits.max_concurrent_readers", int64(32))
 	check("limits.max_concurrent_writers", int64(16))
+	check("limits.max_concurrent_fills", int64(8))
 	check("limits.write_idle_timeout", "45s")
+	check("limits.read_idle_timeout", "40s")
 	for _, addressKey := range []string{"metasrv_addrs", "grpc.bind_addr", "grpc.server_addr"} {
 		if tree.Has(addressKey) {
 			t.Errorf("%s should be passed via container args, not ConfigMap config", addressKey)

@@ -37,7 +37,9 @@ type CacheServerConfig struct {
 	MaxObject            *string `tomlmapping:"limits.max_object"`
 	MaxConcurrentReaders *int32  `tomlmapping:"limits.max_concurrent_readers"`
 	MaxConcurrentWriters *int32  `tomlmapping:"limits.max_concurrent_writers"`
+	MaxConcurrentFills   *int32  `tomlmapping:"limits.max_concurrent_fills"`
 	WriteIdleTimeout     *string `tomlmapping:"limits.write_idle_timeout"`
+	ReadIdleTimeout      *string `tomlmapping:"limits.read_idle_timeout"`
 
 	// LoggingConfig is the configuration for the logging.
 	LoggingConfig `tomlmapping:",inline"`
@@ -120,7 +122,13 @@ func (c *CacheServerConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBClust
 		maxWriters = *limits.MaxConcurrentWriters
 	}
 	c.MaxConcurrentWriters = ptr.To(maxWriters)
+	maxFills := v1alpha1.DefaultCacheServerMaxConcurrentFills
+	if limits.MaxConcurrentFills != nil {
+		maxFills = *limits.MaxConcurrentFills
+	}
+	c.MaxConcurrentFills = ptr.To(maxFills)
 	c.WriteIdleTimeout = ptr.To(cacheServerStringOr(limits.WriteIdleTimeout, v1alpha1.DefaultCacheServerWriteIdleTimeout))
+	c.ReadIdleTimeout = ptr.To(cacheServerStringOr(limits.ReadIdleTimeout, v1alpha1.DefaultCacheServerReadIdleTimeout))
 
 	c.ConfigureLogging(cacheServerSpec.GetLogging())
 

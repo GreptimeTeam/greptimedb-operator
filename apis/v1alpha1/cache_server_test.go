@@ -97,8 +97,14 @@ func TestCacheServerSetDefaults(t *testing.T) {
 	if cs.Limits.MaxConcurrentWriters == nil || *cs.Limits.MaxConcurrentWriters != DefaultCacheServerMaxConcurrentWriters {
 		t.Fatalf("unexpected maxConcurrentWriters: %v", cs.Limits.MaxConcurrentWriters)
 	}
+	if cs.Limits.MaxConcurrentFills == nil || *cs.Limits.MaxConcurrentFills != DefaultCacheServerMaxConcurrentFills {
+		t.Fatalf("unexpected maxConcurrentFills: %v", cs.Limits.MaxConcurrentFills)
+	}
 	if cs.Limits.WriteIdleTimeout != DefaultCacheServerWriteIdleTimeout {
 		t.Fatalf("writeIdleTimeout = %q", cs.Limits.WriteIdleTimeout)
+	}
+	if cs.Limits.ReadIdleTimeout != DefaultCacheServerReadIdleTimeout {
+		t.Fatalf("readIdleTimeout = %q", cs.Limits.ReadIdleTimeout)
 	}
 	fs := cs.GetFileStorage()
 	if fs == nil {
@@ -228,6 +234,16 @@ func TestValidateCacheServer(t *testing.T) {
 		Limits: &CacheServerLimitsSpec{WriteIdleTimeout: "-1s"},
 	}, objectStorage).Validate(); err == nil {
 		t.Fatal("expected error for negative writeIdleTimeout")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{ReadIdleTimeout: "-1s"},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for negative readIdleTimeout")
+	}
+	if err := newCluster(&CacheServerSpec{
+		Limits: &CacheServerLimitsSpec{MaxConcurrentFills: ptr.To(int32(0))},
+	}, objectStorage).Validate(); err == nil {
+		t.Fatal("expected error for zero maxConcurrentFills")
 	}
 	if err := newCluster(&CacheServerSpec{
 		Storage: &CacheServerStorageSpec{FileStorage: &FileStorage{UseEmptyDir: ptr.To(true), StorageClassName: ptr.To("local")}},

@@ -94,7 +94,9 @@ _Appears in:_
 | `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?(B\|KB\|KiB\|MB\|MiB\|GB\|GiB\|TB\|TiB\|PB\|PiB)$` <br /> |
 | `maxConcurrentReaders` _integer_ | MaxConcurrentReaders is the maximum number of concurrent reads. |  | Minimum: 1 <br /> |
 | `maxConcurrentWriters` _integer_ | MaxConcurrentWriters is the maximum number of concurrent writes. |  | Minimum: 1 <br /> |
+| `maxConcurrentFills` _integer_ | MaxConcurrentFills is the maximum number of concurrent background fills.<br />Fills also consume local write slots and staging space. |  | Minimum: 1 <br /> |
 | `writeIdleTimeout` _string_ | WriteIdleTimeout is the maximum wait time for the next write frame. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `readIdleTimeout` _string_ | ReadIdleTimeout is the maximum wait time for an object storage response<br />or the next data block during reads. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
 
 
 #### CacheServerSpec

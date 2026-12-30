@@ -432,7 +432,13 @@ func (in *GreptimeDBCluster) validateCacheServer() error {
 	if limits.MaxConcurrentWriters != nil && *limits.MaxConcurrentWriters <= 0 {
 		return fmt.Errorf("cacheServer.limits.maxConcurrentWriters must be greater than zero")
 	}
+	if limits.MaxConcurrentFills != nil && *limits.MaxConcurrentFills <= 0 {
+		return fmt.Errorf("cacheServer.limits.maxConcurrentFills must be greater than zero")
+	}
 	if err := validatePositiveDuration("cacheServer.limits.writeIdleTimeout", limits.WriteIdleTimeout); err != nil {
+		return err
+	}
+	if err := validatePositiveDuration("cacheServer.limits.readIdleTimeout", limits.ReadIdleTimeout); err != nil {
 		return err
 	}
 

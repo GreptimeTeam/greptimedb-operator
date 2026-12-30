@@ -3521,6 +3521,10 @@ spec:
                       indexCapacity:
                         pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
                         type: string
+                      maxConcurrentFills:
+                        format: int32
+                        minimum: 1
+                        type: integer
                       maxConcurrentReaders:
                         format: int32
                         minimum: 1
@@ -3534,6 +3538,9 @@ spec:
                         type: string
                       maxStaging:
                         pattern: ^[0-9]+(\.[0-9]+)?(B|KB|KiB|MB|MiB|GB|GiB|TB|TiB|PB|PiB)$
+                        type: string
+                      readIdleTimeout:
+                        pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$
                         type: string
                       writeIdleTimeout:
                         pattern: ^([0-9]+(\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$

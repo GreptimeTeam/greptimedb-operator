@@ -28,13 +28,15 @@ spec:
         storageClassName: local-path
         storageRetainPolicy: Retain
     limits:
-      capacity: 64GiBB
-      indexCapacity: 56GiBB
-      maxStaging: 8GiBB
-      maxObject: 6GiBB
+      capacity: 64GiB
+      indexCapacity: 56GiB
+      maxStaging: 8GiB
+      maxObject: 6GiB
       maxConcurrentReaders: 64
       maxConcurrentWriters: 64
+      maxConcurrentFills: 4
       writeIdleTimeout: 30s
+      readIdleTimeout: 30s
   objectStorage:
     s3:
       bucket: greptimedb-bucket
