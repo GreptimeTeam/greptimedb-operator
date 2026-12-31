@@ -251,6 +251,94 @@ mem_threshold_on_create = "unlimited"
 	}
 }
 
+func TestDatanodeRemoteCacheMergesPartialUserOverride(t *testing.T) {
+	userConfig := `[[plugins]]
+[plugins.experimental_remote_cache]
+request_timeout = "400ms"
+`
+	cluster := newRemoteCacheTestCluster()
+	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{
+		ComponentSpec: v1alpha1.ComponentSpec{Config: userConfig},
+		RemoteCache: &v1alpha1.RemoteCacheSpec{
+			Enable:           ptr.To(true),
+			AvailabilityZone: "az-a",
+			RefreshInterval:  "2s",
+		},
+	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+
+	data, err := FromCluster(cluster, cluster.GetDatanode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := findRemoteCachePlugin(t, data)
+	if plugin == nil {
+		t.Fatalf("expected experimental_remote_cache plugin, got:\n%s", string(data))
+	}
+	checks := map[string]interface{}{
+		"enable":            true,
+		"availability_zone": "az-a",
+		"refresh_interval":  "2s",
+		"max_staleness":     "60s",
+		"neighborhood_size": int64(3),
+		"batch_size":        int64(32),
+		"connect_timeout":   "20ms",
+		"request_timeout":   "400ms",
+	}
+	for key, want := range checks {
+		if got := plugin.Get(key); got != want {
+			t.Errorf("%s = %#v, want %#v\nconfig:\n%s", key, got, want, string(data))
+		}
+	}
+	tree, err := toml.Load(string(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if plugins := tree.Get("plugins").([]*toml.Tree); len(plugins) != 1 {
+		t.Fatalf("expected exactly 1 plugin, got %d:\n%s", len(plugins), string(data))
+	}
+}
+
+func TestDatanodeRemoteCacheMergesPartialUserOverrideOperatorFirst(t *testing.T) {
+	userConfig := `[[plugins]]
+[plugins.experimental_remote_cache]
+request_timeout = "400ms"
+`
+	cluster := newRemoteCacheTestCluster()
+	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{
+		ComponentSpec: v1alpha1.ComponentSpec{Config: userConfig},
+		RemoteCache: &v1alpha1.RemoteCacheSpec{
+			Enable:           ptr.To(true),
+			AvailabilityZone: "az-a",
+			RequestTimeout:   "1s",
+		},
+	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+	cluster.Spec.ConfigMergeStrategy = v1alpha1.ConfigMergeStrategyOperatorFirst
+
+	data, err := FromCluster(cluster, cluster.GetDatanode())
+	if err != nil {
+		t.Fatal(err)
+	}
+	plugin := findRemoteCachePlugin(t, data)
+	if plugin == nil {
+		t.Fatalf("expected experimental_remote_cache plugin, got:\n%s", string(data))
+	}
+	if got := plugin.Get("request_timeout"); got != "1s" {
+		t.Fatalf("request_timeout = %#v, want operator value 1s", got)
+	}
+	if got := plugin.Get("enable"); got != true {
+		t.Fatalf("enable = %#v, want true", got)
+	}
+	if got := plugin.Get("availability_zone"); got != "az-a" {
+		t.Fatalf("availability_zone = %#v, want az-a", got)
+	}
+}
+
 func TestFrontendRemoteCacheDisabledByDefault(t *testing.T) {
 	cluster := newRemoteCacheTestCluster()
 	cluster.Spec.Frontend = &v1alpha1.FrontendSpec{}

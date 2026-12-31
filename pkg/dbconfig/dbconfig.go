@@ -168,16 +168,39 @@ func mergePluginConfig(input *toml.Tree, field reflect.Value, strategy v1alpha1.
 			existing = append(existing, operatorPlugin)
 			continue
 		}
-		if strategy == v1alpha1.ConfigMergeStrategyInjectedDataFirst {
-			continue
-		}
-		for _, key := range operatorPlugin.Keys() {
-			existing[matched].Set(key, operatorPlugin.Get(key))
-		}
+		mergePluginTree(existing[matched], operatorPlugin, strategy)
 	}
 
 	input.Set("plugins", existing)
 	return nil
+}
+
+// mergePluginTree merges operator-generated plugin fields into an existing
+// plugin table without discarding non-conflicting user or generated fields.
+// Under InjectedDataFirst, user-specified fields keep priority while missing
+// operator-generated fields are filled in; under OperatorFirst, operator fields
+// override matching user fields.
+func mergePluginTree(dst, src *toml.Tree, strategy v1alpha1.ConfigMergeStrategy) {
+	for _, key := range src.Keys() {
+		srcValue := src.Get(key)
+		if !dst.Has(key) {
+			dst.Set(key, srcValue)
+			continue
+		}
+		dstTree, dstIsTree := dst.Get(key).(*toml.Tree)
+		srcTree, srcIsTree := srcValue.(*toml.Tree)
+		if strategy == v1alpha1.ConfigMergeStrategyInjectedDataFirst {
+			if dstIsTree && srcIsTree {
+				mergePluginTree(dstTree, srcTree, strategy)
+			}
+			continue
+		}
+		if dstIsTree && srcIsTree {
+			mergePluginTree(dstTree, srcTree, strategy)
+			continue
+		}
+		dst.Set(key, srcValue)
+	}
 }
 
 // mergeConfig merges the input config data with the config struct.
