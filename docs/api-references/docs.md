@@ -1232,7 +1232,7 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `enable` _boolean_ | Enable enables the remote cache client plugin. For datanode it defaults<br />to true when spec.cacheServer is configured and enabled; for frontend it<br />defaults to false. |  |  |
-| `availabilityZone` _string_ | AvailabilityZone selects Cache Servers in this exact availability zone.<br />When empty, spec.cacheServer.availabilityZone is used. |  |  |
+| `availabilityZone` _string_ | AvailabilityZone selects Cache Servers in this exact availability zone.<br />It defaults to "" and must match spec.cacheServer.availabilityZone. |  |  |
 | `readThrough` _boolean_ | ReadThrough allows datanode query misses to fetch ranges through the<br />Cache Server and populate the cache asynchronously. It only takes effect<br />on datanodes in GreptimeDB Enterprise versions that support it. |  |  |
 | `refreshInterval` _string_ | RefreshInterval is how often the client refreshes the same-zone Cache<br />Server list from Metasrv. Defaults to 5s. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
 | `maxStaleness` _string_ | MaxStaleness is the maximum time the old Cache Server list remains usable<br />when refresh fails. It must be greater than RefreshInterval. Defaults to 60s. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |

@@ -9,10 +9,16 @@ spec:
       image: greptime/greptimedb-enterprise:latest
   frontend:
     replicas: 1
-    # Remote cache client is disabled on frontend by default; uncomment to enable it.
-    # remoteCache:
-    #   enable: true
-    #   availabilityZone: az-a
+    # Remote cache client is disabled on frontend by default; set enable to true to opt in.
+    remoteCache:
+      enable: true
+      availabilityZone: az-a
+      refreshInterval: 5s
+      maxStaleness: 60s
+      neighborhoodSize: 3
+      batchSize: 32
+      connectTimeout: 20ms
+      requestTimeout: 200ms
   meta:
     replicas: 1
     backendStorage:

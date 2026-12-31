@@ -302,24 +302,13 @@ func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec) {
 	})
 }
 
-// resolveRemoteCacheSpec fills enable defaults into a copy of the configured
-// RemoteCacheSpec. All other fields are taken from RemoteCacheSpec as defined.
-func resolveRemoteCacheSpec(spec *v1alpha1.RemoteCacheSpec, defaultEnable bool) *v1alpha1.RemoteCacheSpec {
-	enable := defaultEnable
-	if spec != nil && spec.Enable != nil {
-		enable = *spec.Enable
-	}
-	if !enable {
+// GetRemoteCacheSpec returns a copy of the RemoteCacheSpec when it is enabled,
+// or nil otherwise.
+func GetRemoteCacheSpec(spec *v1alpha1.RemoteCacheSpec) *v1alpha1.RemoteCacheSpec {
+	if spec == nil || spec.Enable == nil || !*spec.Enable {
 		return nil
 	}
-
-	if spec == nil {
-		spec = &v1alpha1.RemoteCacheSpec{}
-	} else {
-		spec = spec.DeepCopy()
-	}
-	spec.Enable = ptr.To(true)
-	return spec
+	return spec.DeepCopy()
 }
 
 func (c *PluginConfig) ConfigureAuditLog(spec *v1alpha1.AuditLogSpec) {

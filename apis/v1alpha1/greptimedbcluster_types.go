@@ -286,7 +286,7 @@ type RemoteCacheSpec struct {
 	Enable *bool `json:"enable,omitempty"`
 
 	// AvailabilityZone selects Cache Servers in this exact availability zone.
-	// When empty, spec.cacheServer.availabilityZone is used.
+	// It defaults to "" and must match spec.cacheServer.availabilityZone.
 	// +optional
 	AvailabilityZone string `json:"availabilityZone,omitempty"`
 

@@ -20,6 +20,35 @@ import (
 	"k8s.io/utils/ptr"
 )
 
+func TestRemoteCacheDefaultsDoNotPersist(t *testing.T) {
+	cluster := &GreptimeDBCluster{
+		Spec: GreptimeDBClusterSpec{
+			CacheServer: &CacheServerSpec{},
+			Datanode:    &DatanodeSpec{},
+			DatanodeGroups: []*DatanodeSpec{
+				{Name: "g1"},
+				{Name: "g2", RemoteCache: &RemoteCacheSpec{Enable: ptr.To(false)}},
+			},
+			Frontend: &FrontendSpec{},
+		},
+	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatalf("SetDefaults() error = %v", err)
+	}
+	if cluster.Spec.Datanode.RemoteCache != nil {
+		t.Fatalf("SetDefaults() must not persist datanode remoteCache defaults, got %+v", cluster.Spec.Datanode.RemoteCache)
+	}
+	if cluster.Spec.DatanodeGroups[0].RemoteCache != nil {
+		t.Fatalf("SetDefaults() must not persist datanode group remoteCache defaults, got %+v", cluster.Spec.DatanodeGroups[0].RemoteCache)
+	}
+	if g := cluster.Spec.DatanodeGroups[1].RemoteCache; g == nil || g.Enable == nil || *g.Enable {
+		t.Fatalf("explicit datanode group remoteCache.enable=false should be preserved, got %+v", g)
+	}
+	if cluster.Spec.Frontend.RemoteCache != nil {
+		t.Fatalf("SetDefaults() must not persist frontend remoteCache defaults, got %+v", cluster.Spec.Frontend.RemoteCache)
+	}
+}
+
 func TestValidateRemoteCache(t *testing.T) {
 	newCluster := func(rc *RemoteCacheSpec) *GreptimeDBCluster {
 		return &GreptimeDBCluster{

@@ -63,6 +63,9 @@ func findRemoteCachePlugin(t *testing.T, data []byte) *toml.Tree {
 func TestDatanodeRemoteCacheDefaultEnabledWithCacheServer(t *testing.T) {
 	cluster := newRemoteCacheTestCluster()
 	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
 
 	data, err := FromCluster(cluster, cluster.GetDatanode())
 	if err != nil {
@@ -102,6 +105,9 @@ func TestDatanodeRemoteCacheDisabledWithoutCacheServer(t *testing.T) {
 			Datanode:            &v1alpha1.DatanodeSpec{},
 		},
 	}
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
 	data, err := FromCluster(cluster, cluster.GetDatanode())
 	if err != nil {
 		t.Fatal(err)
@@ -115,6 +121,10 @@ func TestDatanodeRemoteCacheExplicitDisable(t *testing.T) {
 	cluster := newRemoteCacheTestCluster()
 	cluster.Spec.Datanode = &v1alpha1.DatanodeSpec{
 		RemoteCache: &v1alpha1.RemoteCacheSpec{Enable: ptr.To(false)},
+	}
+
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
 	}
 
 	data, err := FromCluster(cluster, cluster.GetDatanode())
@@ -140,6 +150,10 @@ func TestDatanodeRemoteCacheFullConfiguration(t *testing.T) {
 			ConnectTimeout:   "75ms",
 			RequestTimeout:   "1s",
 		},
+	}
+
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
 	}
 
 	data, err := FromCluster(cluster, cluster.GetDatanode())
@@ -180,6 +194,10 @@ read_through = true
 		ComponentSpec: v1alpha1.ComponentSpec{Config: userConfig},
 	}
 
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+
 	data, err := FromCluster(cluster, cluster.GetDatanode())
 	if err != nil {
 		t.Fatal(err)
@@ -216,6 +234,10 @@ mem_threshold_on_create = "unlimited"
 		ComponentSpec: v1alpha1.ComponentSpec{Config: userConfig},
 	}
 
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
+
 	data, err := FromCluster(cluster, cluster.GetDatanode())
 	if err != nil {
 		t.Fatal(err)
@@ -232,6 +254,10 @@ mem_threshold_on_create = "unlimited"
 func TestFrontendRemoteCacheDisabledByDefault(t *testing.T) {
 	cluster := newRemoteCacheTestCluster()
 	cluster.Spec.Frontend = &v1alpha1.FrontendSpec{}
+
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
+	}
 
 	data, err := FromCluster(cluster, cluster.GetFrontend())
 	if err != nil {
@@ -253,6 +279,10 @@ func TestFrontendRemoteCacheCanBeEnabled(t *testing.T) {
 			NeighborhoodSize: ptr.To(int32(2)),
 			BatchSize:        ptr.To(int32(16)),
 		},
+	}
+
+	if err := cluster.SetDefaults(); err != nil {
+		t.Fatal(err)
 	}
 
 	data, err := FromCluster(cluster, cluster.GetFrontend())

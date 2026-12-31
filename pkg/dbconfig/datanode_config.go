@@ -87,7 +87,16 @@ func (c *DatanodeConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
-	c.ConfigureRemoteCache(resolveRemoteCacheSpec(datanodeSpec.GetRemoteCache(), cacheServerEnabled(cluster)))
+	remoteCacheSpec := datanodeSpec.GetRemoteCache()
+	if remoteCacheSpec == nil {
+		if cacheServerEnabled(cluster) {
+			remoteCacheSpec = &v1alpha1.RemoteCacheSpec{Enable: ptr.To(true)}
+		}
+	} else if remoteCacheSpec.Enable == nil && cacheServerEnabled(cluster) {
+		remoteCacheSpec = remoteCacheSpec.DeepCopy()
+		remoteCacheSpec.Enable = ptr.To(true)
+	}
+	c.ConfigureRemoteCache(GetRemoteCacheSpec(remoteCacheSpec))
 
 	c.ConfigureLogging(datanodeSpec.GetLogging())
 	c.ConfigureTracing(datanodeSpec.GetTracing())
