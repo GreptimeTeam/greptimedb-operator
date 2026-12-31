@@ -248,46 +248,37 @@ type PluginConfig struct {
 	Plugins []map[string]interface{} `tomlmapping:"plugins"`
 }
 
-// ConfigureRemoteCache appends the enterprise remote cache client plugin when enabled.
-func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec, defaultEnable bool, defaultAvailabilityZone string) {
-	enable := defaultEnable
-	if spec != nil && spec.Enable != nil {
-		enable = *spec.Enable
-	}
-	if !enable {
+// ConfigureRemoteCache appends the enterprise remote cache client plugin when
+// enabled in the given RemoteCacheSpec. Optional fields use the documented
+// defaults when not set on the spec.
+func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec) {
+	if spec == nil || spec.Enable == nil || !*spec.Enable {
 		return
 	}
 
-	availabilityZone := defaultAvailabilityZone
 	refreshInterval := v1alpha1.DefaultRemoteCacheRefreshInterval
+	if spec.RefreshInterval != "" {
+		refreshInterval = spec.RefreshInterval
+	}
 	maxStaleness := v1alpha1.DefaultRemoteCacheMaxStaleness
+	if spec.MaxStaleness != "" {
+		maxStaleness = spec.MaxStaleness
+	}
 	neighborhoodSize := v1alpha1.DefaultRemoteCacheNeighborhoodSize
+	if spec.NeighborhoodSize != nil {
+		neighborhoodSize = *spec.NeighborhoodSize
+	}
 	batchSize := v1alpha1.DefaultRemoteCacheBatchSize
+	if spec.BatchSize != nil {
+		batchSize = *spec.BatchSize
+	}
 	connectTimeout := v1alpha1.DefaultRemoteCacheConnectTimeout
+	if spec.ConnectTimeout != "" {
+		connectTimeout = spec.ConnectTimeout
+	}
 	requestTimeout := v1alpha1.DefaultRemoteCacheRequestTimeout
-
-	if spec != nil {
-		if spec.AvailabilityZone != "" {
-			availabilityZone = spec.AvailabilityZone
-		}
-		if spec.RefreshInterval != "" {
-			refreshInterval = spec.RefreshInterval
-		}
-		if spec.MaxStaleness != "" {
-			maxStaleness = spec.MaxStaleness
-		}
-		if spec.NeighborhoodSize != nil {
-			neighborhoodSize = *spec.NeighborhoodSize
-		}
-		if spec.BatchSize != nil {
-			batchSize = *spec.BatchSize
-		}
-		if spec.ConnectTimeout != "" {
-			connectTimeout = spec.ConnectTimeout
-		}
-		if spec.RequestTimeout != "" {
-			requestTimeout = spec.RequestTimeout
-		}
+	if spec.RequestTimeout != "" {
+		requestTimeout = spec.RequestTimeout
 	}
 
 	remoteCache := map[string]interface{}{
@@ -299,16 +290,40 @@ func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec, defa
 		"connect_timeout":   connectTimeout,
 		"request_timeout":   requestTimeout,
 	}
-	if availabilityZone != "" {
-		remoteCache["availability_zone"] = availabilityZone
+	if spec.AvailabilityZone != "" {
+		remoteCache["availability_zone"] = spec.AvailabilityZone
 	}
-	if spec != nil && spec.ReadThrough != nil {
+	if spec.ReadThrough != nil {
 		remoteCache["read_through"] = *spec.ReadThrough
 	}
 
 	c.Plugins = append(c.Plugins, map[string]interface{}{
 		"experimental_remote_cache": remoteCache,
 	})
+}
+
+// resolveRemoteCacheSpec fills defaults into a copy of the configured
+// RemoteCacheSpec. AvailabilityZone defaults to the Cache Server's zone when
+// not set; enable defaults to defaultEnable.
+func resolveRemoteCacheSpec(cluster *v1alpha1.GreptimeDBCluster, spec *v1alpha1.RemoteCacheSpec, defaultEnable bool) *v1alpha1.RemoteCacheSpec {
+	enable := defaultEnable
+	if spec != nil && spec.Enable != nil {
+		enable = *spec.Enable
+	}
+	if !enable {
+		return nil
+	}
+
+	if spec == nil {
+		spec = &v1alpha1.RemoteCacheSpec{}
+	} else {
+		spec = spec.DeepCopy()
+	}
+	spec.Enable = ptr.To(true)
+	if spec.AvailabilityZone == "" {
+		spec.AvailabilityZone = cacheServerAvailabilityZone(cluster)
+	}
+	return spec
 }
 
 func (c *PluginConfig) ConfigureAuditLog(spec *v1alpha1.AuditLogSpec) {

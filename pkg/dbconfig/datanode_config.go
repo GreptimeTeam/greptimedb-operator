@@ -87,7 +87,7 @@ func (c *DatanodeConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
-	c.ConfigureRemoteCache(datanodeSpec.GetRemoteCache(), cacheServerEnabled(cluster), cacheServerAvailabilityZone(cluster))
+	c.ConfigureRemoteCache(resolveRemoteCacheSpec(cluster, datanodeSpec.GetRemoteCache(), cacheServerEnabled(cluster)))
 
 	c.ConfigureLogging(datanodeSpec.GetLogging())
 	c.ConfigureTracing(datanodeSpec.GetTracing())
