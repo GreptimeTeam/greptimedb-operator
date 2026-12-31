@@ -96,6 +96,7 @@ func (in *GreptimeDBCluster) MergeWithBaseTemplate() error {
 		in.mergeMetaTemplate,
 		in.mergeDatanodeTemplate,
 		in.mergeFlownodeTemplate,
+		in.mergeCacheServerTemplate,
 	}
 
 	for _, mergeFunc := range mergeFuncs {
@@ -172,6 +173,10 @@ func (in *GreptimeDBCluster) defaultSpec() *GreptimeDBClusterSpec {
 
 	if in.GetFlownode() != nil {
 		defaultSpec.Flownode = in.defaultFlownode()
+	}
+
+	if in.GetCacheServer() != nil {
+		defaultSpec.CacheServer = in.defaultCacheServer()
 	}
 
 	if in.GetDatanode() != nil {
@@ -313,6 +318,51 @@ func (in *GreptimeDBCluster) defaultFlownode() *FlownodeSpec {
 	return defaultSpec
 }
 
+func defaultCacheServerStorage() *CacheServerStorageSpec {
+	return &CacheServerStorageSpec{
+		FileStorage: &FileStorage{
+			Name:                DefaultCacheServerFileStorageName,
+			StorageSize:         DefaultCacheServerFileStorageSize,
+			MountPath:           DefaultCacheServerFileStorageMountPath,
+			StorageRetainPolicy: DefaultStorageRetainPolicyType,
+		},
+	}
+}
+
+func (in *GreptimeDBCluster) defaultCacheServer() *CacheServerSpec {
+	defaultSpec := &CacheServerSpec{
+		ComponentSpec: ComponentSpec{
+			Template: &PodTemplateSpec{},
+			Logging:  &LoggingSpec{},
+			Tracing:  &TracingSpec{},
+		},
+		RPCPort:           DefaultRPCPort,
+		HTTPPort:          DefaultHTTPPort,
+		AvailabilityZone:  DefaultCacheServerAvailabilityZone,
+		Weight:            ptr.To(DefaultCacheServerWeight),
+		HeartbeatInterval: DefaultCacheServerHeartbeatInterval,
+		Limits: &CacheServerLimitsSpec{
+			Capacity:             DefaultCacheServerCapacity,
+			IndexCapacity:        DefaultCacheServerIndexCapacity,
+			MaxStaging:           DefaultCacheServerMaxStaging,
+			MaxObject:            DefaultCacheServerMaxObject,
+			MaxConcurrentReaders: ptr.To(DefaultCacheServerMaxConcurrentReaders),
+			MaxConcurrentWriters: ptr.To(DefaultCacheServerMaxConcurrentWriters),
+			MaxConcurrentFills:   ptr.To(DefaultCacheServerMaxConcurrentFills),
+			WriteIdleTimeout:     DefaultCacheServerWriteIdleTimeout,
+			ReadIdleTimeout:      DefaultCacheServerReadIdleTimeout,
+		},
+		Storage:       defaultCacheServerStorage(),
+		RollingUpdate: defaultRollingUpdateForStatefulSet(),
+	}
+
+	if in.GetCacheServer().GetReplicas() == nil {
+		defaultSpec.Replicas = ptr.To(int32(DefaultReplicas))
+	}
+
+	return defaultSpec
+}
+
 func (in *GreptimeDBCluster) defaultMonitoringStandaloneSpec() *GreptimeDBStandaloneSpec {
 	standalone := new(GreptimeDBStandalone)
 	standalone.Spec = *standalone.defaultSpec()
@@ -384,6 +434,16 @@ func (in *GreptimeDBCluster) mergeDatanodeTemplate() error {
 func (in *GreptimeDBCluster) mergeFlownodeTemplate() error {
 	if flownode := in.GetFlownode(); flownode != nil {
 		if err := in.doMergeWithBaseTemplate(flownode.Template, flownode.HTTPPort); err != nil {
+			return err
+		}
+	}
+
+	return nil
+}
+
+func (in *GreptimeDBCluster) mergeCacheServerTemplate() error {
+	if cacheServer := in.GetCacheServer(); cacheServer != nil {
+		if err := in.doMergeWithBaseTemplate(cacheServer.Template, cacheServer.HTTPPort); err != nil {
 			return err
 		}
 	}

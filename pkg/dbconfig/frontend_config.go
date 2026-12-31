@@ -68,6 +68,8 @@ func (c *FrontendConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
+	c.ConfigureRemoteCache(GetRemoteCacheSpec(frontendSpec.GetRemoteCache()))
+
 	c.ConfigureAuditLog(frontendSpec.GetAuditLog())
 	c.ConfigureLogging(frontendSpec.GetLogging())
 	c.ConfigureSlowQuery(frontendSpec.GetSlowQuery())

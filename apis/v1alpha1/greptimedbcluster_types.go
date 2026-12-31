@@ -275,6 +275,65 @@ func (in *MetaSpec) IsEnableRegionFailover() bool {
 	return in != nil && in.EnableRegionFailover != nil && *in.EnableRegionFailover
 }
 
+// RemoteCacheSpec configures the enterprise experimental_remote_cache plugin
+// used by datanode and frontend instances to access Cache Servers discovered
+// through Metasrv.
+type RemoteCacheSpec struct {
+	// Enable enables the remote cache client plugin. For datanode it defaults
+	// to true when spec.cacheServer is configured and enabled; for frontend it
+	// defaults to false.
+	// +optional
+	Enable *bool `json:"enable,omitempty"`
+
+	// AvailabilityZone selects Cache Servers in this exact availability zone.
+	// It defaults to "" and must match spec.cacheServer.availabilityZone.
+	// +optional
+	AvailabilityZone string `json:"availabilityZone,omitempty"`
+
+	// ReadThrough allows datanode query misses to fetch ranges through the
+	// Cache Server and populate the cache asynchronously. It only takes effect
+	// on datanodes in GreptimeDB Enterprise versions that support it.
+	// +optional
+	ReadThrough *bool `json:"readThrough,omitempty"`
+
+	// RefreshInterval is how often the client refreshes the same-zone Cache
+	// Server list from Metasrv. Defaults to 5s.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	RefreshInterval string `json:"refreshInterval,omitempty"`
+
+	// MaxStaleness is the maximum time the old Cache Server list remains usable
+	// when refresh fails. It must be greater than RefreshInterval. Defaults to 60s.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	MaxStaleness string `json:"maxStaleness,omitempty"`
+
+	// NeighborhoodSize is the maximum number of candidate Cache Servers
+	// considered for each routing key. Defaults to 3.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	NeighborhoodSize *int32 `json:"neighborhoodSize,omitempty"`
+
+	// BatchSize is the maximum number of slices in one GetItems request, in
+	// the range 1 to 64. Defaults to 32.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	// +kubebuilder:validation:Maximum=64
+	BatchSize *int32 `json:"batchSize,omitempty"`
+
+	// ConnectTimeout is the timeout for establishing a connection to a Cache
+	// Server. Defaults to 20ms.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	ConnectTimeout string `json:"connectTimeout,omitempty"`
+
+	// RequestTimeout is the timeout for a unary RPC or each wait for stream
+	// progress. Defaults to 200ms.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	RequestTimeout string `json:"requestTimeout,omitempty"`
+}
+
 // FrontendSpec is the specification for frontend component.
 type FrontendSpec struct {
 	ComponentSpec `json:",inline"`
@@ -346,6 +405,11 @@ type FrontendSpec struct {
 	// +optional
 	EnableObjectStorage *bool `json:"enableObjectStorage,omitempty"`
 
+	// RemoteCache configures the enterprise experimental_remote_cache plugin for
+	// frontend instances. It is disabled by default.
+	// +optional
+	RemoteCache *RemoteCacheSpec `json:"remoteCache,omitempty"`
+
 	// AuditLog configures audit logging for the frontend
 	// This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions.
 	// +optional
@@ -390,6 +454,14 @@ func (in *FrontendSpec) GetConfig() string {
 // ShouldInjectObjectStorage returns whether object storage configurations should be injected into frontend instances.
 func (in *FrontendSpec) ShouldInjectObjectStorage() bool {
 	return in != nil && in.EnableObjectStorage != nil && *in.EnableObjectStorage
+}
+
+// GetRemoteCache returns the remote cache configuration of the frontend.
+func (in *FrontendSpec) GetRemoteCache() *RemoteCacheSpec {
+	if in != nil {
+		return in.RemoteCache
+	}
+	return nil
 }
 
 // IsEnableHTTPAPIServer returns whether the dedicated HTTP API server is enabled.
@@ -526,6 +598,12 @@ type DatanodeSpec struct {
 	// datanode before scale-down or rolling update.
 	// +optional
 	MigrateRegionBeforeTermination *MigrateRegionBeforeTerminationSpec `json:"migrateRegionBeforeTermination,omitempty"`
+
+	// RemoteCache configures the enterprise experimental_remote_cache plugin for
+	// datanode instances. It is enabled by default when spec.cacheServer is
+	// configured and enabled.
+	// +optional
+	RemoteCache *RemoteCacheSpec `json:"remoteCache,omitempty"`
 }
 
 var _ RoleSpec = &DatanodeSpec{}
@@ -587,6 +665,14 @@ func (in *DatanodeSpec) GetDataHome() string {
 func (in *DatanodeSpec) GetStartNodeID() *int32 {
 	if in != nil {
 		return in.StartNodeID
+	}
+	return nil
+}
+
+// GetRemoteCache returns the remote cache configuration of the datanode.
+func (in *DatanodeSpec) GetRemoteCache() *RemoteCacheSpec {
+	if in != nil {
+		return in.RemoteCache
 	}
 	return nil
 }
@@ -678,6 +764,160 @@ func (in *FlownodeSpec) GetStartNodeID() *int32 {
 	return nil
 }
 
+// CacheServerLimitsSpec configures local disk capacity and concurrent I/O limits
+// for the cache server.
+type CacheServerLimitsSpec struct {
+	// Capacity is the total cache directory budget, including published files,
+	// evicted files still being read, and staging data.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$`
+	Capacity string `json:"capacity,omitempty"`
+
+	// IndexCapacity is the upper bound of indexed cache file bytes.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$`
+	IndexCapacity string `json:"indexCapacity,omitempty"`
+
+	// MaxStaging is the shared staging limit for all in-progress writes.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$`
+	MaxStaging string `json:"maxStaging,omitempty"`
+
+	// MaxObject is the maximum size of a single cached object.
+	// +optional
+	// +kubebuilder:validation:Pattern=`^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B|K|KB|KiB|M|MB|MiB|G|GB|GiB|T|TB|TiB|P|PB|PiB)?$`
+	MaxObject string `json:"maxObject,omitempty"`
+
+	// MaxConcurrentReaders is the maximum number of concurrent reads.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxConcurrentReaders *int32 `json:"maxConcurrentReaders,omitempty"`
+
+	// MaxConcurrentWriters is the maximum number of concurrent writes.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxConcurrentWriters *int32 `json:"maxConcurrentWriters,omitempty"`
+
+	// MaxConcurrentFills is the maximum number of concurrent background fills.
+	// Fills also consume local write slots and staging space.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	MaxConcurrentFills *int32 `json:"maxConcurrentFills,omitempty"`
+
+	// WriteIdleTimeout is the maximum wait time for the next write frame.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	WriteIdleTimeout string `json:"writeIdleTimeout,omitempty"`
+
+	// ReadIdleTimeout is the maximum wait time for an object storage response
+	// or the next data block during reads.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	ReadIdleTimeout string `json:"readIdleTimeout,omitempty"`
+}
+
+// CacheServerStorageSpec configures the local cache directory of the cache server.
+type CacheServerStorageSpec struct {
+	// FileStorage configures the cache server PVC. The mount path is also used as
+	// storage.root. If useEmptyDir is true, no PVC is created and cache data is
+	// lost on pod restart.
+	// +optional
+	FileStorage *FileStorage `json:"fs,omitempty"`
+}
+
+// CacheServerSpec is the specification for the enterprise cache server component.
+// It is optional and disabled by default. When omitted, no cache server resources
+// are created.
+type CacheServerSpec struct {
+	ComponentSpec `json:",inline"`
+
+	// RPCPort is the cache server gRPC port.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	RPCPort int32 `json:"rpcPort,omitempty"`
+
+	// HTTPPort is the cache server HTTP port for /health and /metrics.
+	// +kubebuilder:validation:Minimum=0
+	// +kubebuilder:validation:Maximum=65535
+	// +optional
+	HTTPPort int32 `json:"httpPort,omitempty"`
+
+	// AvailabilityZone is the cache availability zone. It is case-sensitive and
+	// must not contain leading or trailing whitespace.
+	// +optional
+	AvailabilityZone string `json:"availabilityZone,omitempty"`
+
+	// Weight is the relative routing weight registered to metasrv. It must be a
+	// positive integer.
+	// +optional
+	// +kubebuilder:validation:Minimum=1
+	Weight *int32 `json:"weight,omitempty"`
+
+	// HeartbeatInterval controls the initial heartbeat interval to metasrv.
+	// +optional
+	// +kubebuilder:validation:Pattern="^([0-9]+(\\.[0-9]+)?(ns|us|µs|ms|s|m|h))+$"
+	HeartbeatInterval string `json:"heartbeatInterval,omitempty"`
+
+	// Limits configures local disk capacity and concurrent I/O limits.
+	// +optional
+	Limits *CacheServerLimitsSpec `json:"limits,omitempty"`
+
+	// Storage configures the local cache directory PVC.
+	// +optional
+	Storage *CacheServerStorageSpec `json:"storage,omitempty"`
+
+	// RollingUpdate is the StatefulSet rolling update configuration.
+	// +optional
+	RollingUpdate *appsv1.RollingUpdateStatefulSetStrategy `json:"rollingUpdate,omitempty"`
+}
+
+var _ RoleSpec = &CacheServerSpec{}
+
+// GetRoleKind returns the role kind.
+func (in *CacheServerSpec) GetRoleKind() RoleKind {
+	return CacheServerRoleKind
+}
+
+func (in *CacheServerSpec) GetName() string {
+	return ""
+}
+
+func (in *CacheServerSpec) GetReplicas() *int32 {
+	if in != nil && in.Replicas != nil {
+		return in.Replicas
+	}
+	return nil
+}
+
+func (in *CacheServerSpec) GetConfig() string {
+	if in != nil {
+		return in.Config
+	}
+	return ""
+}
+
+func (in *CacheServerSpec) GetLogging() *LoggingSpec {
+	if in != nil {
+		return in.Logging
+	}
+	return nil
+}
+
+func (in *CacheServerSpec) GetTracing() *TracingSpec {
+	if in != nil {
+		return in.Tracing
+	}
+	return nil
+}
+
+func (in *CacheServerSpec) GetFileStorage() *FileStorage {
+	if in != nil && in.Storage != nil {
+		return in.Storage.FileStorage
+	}
+	return nil
+}
+
 // InitializerSpec is the init container to set up components configurations before running the container.
 type InitializerSpec struct {
 	// The image of the initializer.
@@ -710,6 +950,12 @@ type GreptimeDBClusterSpec struct {
 	// Flownode is the specification of flownode node.
 	// +optional
 	Flownode *FlownodeSpec `json:"flownode,omitempty"`
+
+	// CacheServer is the specification of the enterprise cache server component.
+	// It is optional and disabled by default; when omitted no cache server
+	// resources are created. Configuring it requires spec.objectStorage.
+	// +optional
+	CacheServer *CacheServerSpec `json:"cacheServer,omitempty"`
 
 	// FrontendGroups is groups of frontend node.
 	// +optional
@@ -953,6 +1199,13 @@ func (in *GreptimeDBCluster) GetFlownode() *FlownodeSpec {
 	return in.Spec.Flownode
 }
 
+func (in *GreptimeDBCluster) GetCacheServer() *CacheServerSpec {
+	if in != nil {
+		return in.Spec.CacheServer
+	}
+	return nil
+}
+
 func (in *GreptimeDBCluster) GetWALProvider() *WALProviderSpec {
 	if in != nil {
 		return in.Spec.WALProvider
@@ -1007,6 +1260,10 @@ func (in *GreptimeDBCluster) getAllLoggingSpecs() []*LoggingSpec {
 	}
 
 	if logging := in.GetFlownode().GetLogging(); logging != nil {
+		specs = append(specs, logging)
+	}
+
+	if logging := in.GetCacheServer().GetLogging(); logging != nil {
 		specs = append(specs, logging)
 	}
 
@@ -1082,6 +1339,10 @@ type GreptimeDBClusterStatus struct {
 	// Flownode is the status of flownode node.
 	// +optional
 	Flownode FlownodeStatus `json:"flownode,omitempty"`
+
+	// CacheServer is the status of cache server node.
+	// +optional
+	CacheServer CacheServerStatus `json:"cacheServer,omitempty"`
 
 	// The status of the monitoring service.
 	// +optional
@@ -1234,6 +1495,15 @@ type FlownodeStatus struct {
 	Replicas int32 `json:"replicas"`
 
 	// ReadyReplicas is the number of ready replicas of the flownode.
+	ReadyReplicas int32 `json:"readyReplicas"`
+}
+
+// CacheServerStatus is the status of cache server node.
+type CacheServerStatus struct {
+	// Replicas is the number of replicas of the cache server.
+	Replicas int32 `json:"replicas"`
+
+	// ReadyReplicas is the number of ready replicas of the cache server.
 	ReadyReplicas int32 `json:"readyReplicas"`
 }
 

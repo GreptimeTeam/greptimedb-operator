@@ -43,9 +43,10 @@ const (
 type FileStorageType string
 
 const (
-	FileStorageTypeDatanode FileStorageType = "datanode"
-	FileStorageTypeWAL      FileStorageType = "wal"
-	FileStorageTypeCache    FileStorageType = "cache"
+	FileStorageTypeDatanode    FileStorageType = "datanode"
+	FileStorageTypeWAL         FileStorageType = "wal"
+	FileStorageTypeCache       FileStorageType = "cache"
+	FileStorageTypeCacheServer FileStorageType = "cache-server"
 )
 
 // ResourceName returns the resource name for the given name and role kind.
@@ -214,6 +215,11 @@ func FileStorageToPVC(clusterName string, datanodeGroupName string, fs v1alpha1.
 			FileStorageTypeLabelKey:          string(FileStorageTypeCache),
 			constant.GreptimeDBComponentName: ResourceName(clusterName, kind, datanodeGroupName),
 		}
+	case FileStorageTypeCacheServer:
+		labels = map[string]string{
+			FileStorageTypeLabelKey:          string(FileStorageTypeCacheServer),
+			constant.GreptimeDBComponentName: ResourceName(clusterName, kind, datanodeGroupName),
+		}
 	default:
 		// Add common label: 'app.greptime.io/component: ${CLUSTER_NAME}-${COMPONENT_KIND}'.
 		labels = map[string]string{
@@ -280,6 +286,13 @@ func GetPVCs(ctx context.Context, k8sClient client.Client, namespace, resourceNa
 		labelSelector = &metav1.LabelSelector{
 			MatchLabels: map[string]string{
 				FileStorageTypeLabelKey:          string(FileStorageTypeCache),
+				constant.GreptimeDBComponentName: resourceName,
+			},
+		}
+	case FileStorageTypeCacheServer:
+		labelSelector = &metav1.LabelSelector{
+			MatchLabels: map[string]string{
+				FileStorageTypeLabelKey:          string(FileStorageTypeCacheServer),
 				constant.GreptimeDBComponentName: resourceName,
 			},
 		}

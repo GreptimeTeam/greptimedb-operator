@@ -1,0 +1,67 @@
+apiVersion: greptime.io/v1alpha1
+kind: GreptimeDBCluster
+metadata:
+  name: cache-server
+spec:
+  base:
+    main:
+      # Cache server requires a GreptimeDB Enterprise image containing the `cache-server` subcommand.
+      image: greptime/greptimedb-enterprise:latest
+  frontend:
+    replicas: 1
+    # Remote cache client is disabled on frontend by default; set enable to true to opt in.
+    remoteCache:
+      enable: true
+      availabilityZone: az-a
+      refreshInterval: 5s
+      maxStaleness: 60s
+      neighborhoodSize: 3
+      batchSize: 32
+      connectTimeout: 20ms
+      requestTimeout: 200ms
+  meta:
+    replicas: 1
+    backendStorage:
+      etcd:
+        endpoints:
+          - "etcd.etcd-cluster.svc.cluster.local:2379"
+  datanode:
+    replicas: 2
+    # Remote cache client is enabled by default when cacheServer is configured.
+    remoteCache:
+      enable: true
+      availabilityZone: az-a
+      readThrough: false
+      refreshInterval: 5s
+      maxStaleness: 60s
+      neighborhoodSize: 3
+      batchSize: 32
+      connectTimeout: 20ms
+      requestTimeout: 200ms
+  cacheServer:
+    replicas: 2
+    availabilityZone: az-a
+    weight: 1
+    heartbeatInterval: 5s
+    storage:
+      fs:
+        storageSize: 128Gi
+        storageClassName: local-path
+        storageRetainPolicy: Retain
+    limits:
+      capacity: 64GiB
+      indexCapacity: 56GiB
+      maxStaging: 8GiB
+      maxObject: 6GiB
+      maxConcurrentReaders: 64
+      maxConcurrentWriters: 64
+      maxConcurrentFills: 4
+      writeIdleTimeout: 30s
+      readIdleTimeout: 30s
+  objectStorage:
+    s3:
+      bucket: greptimedb-bucket
+      region: ap-southeast-1
+      root: cache-server
+      endpoint: http://rustfs-svc.rustfs.svc.cluster.local:9000
+      secretName: s3-credentials

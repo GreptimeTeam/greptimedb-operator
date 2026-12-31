@@ -42,6 +42,9 @@ type DatanodeConfig struct {
 	// TracingConfig is the configuration for the tracing.
 	TracingConfig `tomlmapping:",inline"`
 
+	// PluginConfig is the configuration for the plugins.
+	PluginConfig `tomlmapping:",inline"`
+
 	// InputConfig is from config field of cluster spec.
 	InputConfig string
 }
@@ -84,10 +87,32 @@ func (c *DatanodeConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
+	remoteCacheSpec := datanodeSpec.GetRemoteCache()
+	if remoteCacheSpec == nil {
+		if cacheServerEnabled(cluster) {
+			remoteCacheSpec = &v1alpha1.RemoteCacheSpec{Enable: ptr.To(true)}
+		}
+	} else if remoteCacheSpec.Enable == nil && cacheServerEnabled(cluster) {
+		remoteCacheSpec = remoteCacheSpec.DeepCopy()
+		remoteCacheSpec.Enable = ptr.To(true)
+	}
+	c.ConfigureRemoteCache(GetRemoteCacheSpec(remoteCacheSpec))
+
 	c.ConfigureLogging(datanodeSpec.GetLogging())
 	c.ConfigureTracing(datanodeSpec.GetTracing())
 
 	return nil
+}
+
+func cacheServerEnabled(cluster *v1alpha1.GreptimeDBCluster) bool {
+	cacheServer := cluster.GetCacheServer()
+	if cacheServer == nil {
+		return false
+	}
+	if cacheServer.Replicas == nil {
+		return true
+	}
+	return *cacheServer.Replicas > 0
 }
 
 // ConfigureByStandalone is not need to implement in cluster mode.

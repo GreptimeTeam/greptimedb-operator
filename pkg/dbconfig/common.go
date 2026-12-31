@@ -248,6 +248,69 @@ type PluginConfig struct {
 	Plugins []map[string]interface{} `tomlmapping:"plugins"`
 }
 
+// ConfigureRemoteCache appends the enterprise remote cache client plugin when
+// enabled in the given RemoteCacheSpec. Optional fields use the documented
+// defaults when not set on the spec.
+func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec) {
+	if spec == nil || spec.Enable == nil || !*spec.Enable {
+		return
+	}
+
+	refreshInterval := v1alpha1.DefaultRemoteCacheRefreshInterval
+	if spec.RefreshInterval != "" {
+		refreshInterval = spec.RefreshInterval
+	}
+	maxStaleness := v1alpha1.DefaultRemoteCacheMaxStaleness
+	if spec.MaxStaleness != "" {
+		maxStaleness = spec.MaxStaleness
+	}
+	neighborhoodSize := v1alpha1.DefaultRemoteCacheNeighborhoodSize
+	if spec.NeighborhoodSize != nil {
+		neighborhoodSize = *spec.NeighborhoodSize
+	}
+	batchSize := v1alpha1.DefaultRemoteCacheBatchSize
+	if spec.BatchSize != nil {
+		batchSize = *spec.BatchSize
+	}
+	connectTimeout := v1alpha1.DefaultRemoteCacheConnectTimeout
+	if spec.ConnectTimeout != "" {
+		connectTimeout = spec.ConnectTimeout
+	}
+	requestTimeout := v1alpha1.DefaultRemoteCacheRequestTimeout
+	if spec.RequestTimeout != "" {
+		requestTimeout = spec.RequestTimeout
+	}
+
+	remoteCache := map[string]interface{}{
+		"enable":            true,
+		"refresh_interval":  refreshInterval,
+		"max_staleness":     maxStaleness,
+		"neighborhood_size": int64(neighborhoodSize),
+		"batch_size":        int64(batchSize),
+		"connect_timeout":   connectTimeout,
+		"request_timeout":   requestTimeout,
+	}
+	if spec.AvailabilityZone != "" {
+		remoteCache["availability_zone"] = spec.AvailabilityZone
+	}
+	if spec.ReadThrough != nil {
+		remoteCache["read_through"] = *spec.ReadThrough
+	}
+
+	c.Plugins = append(c.Plugins, map[string]interface{}{
+		"experimental_remote_cache": remoteCache,
+	})
+}
+
+// GetRemoteCacheSpec returns a copy of the RemoteCacheSpec when it is enabled,
+// or nil otherwise.
+func GetRemoteCacheSpec(spec *v1alpha1.RemoteCacheSpec) *v1alpha1.RemoteCacheSpec {
+	if spec == nil || spec.Enable == nil || !*spec.Enable {
+		return nil
+	}
+	return spec.DeepCopy()
+}
+
 func (c *PluginConfig) ConfigureAuditLog(spec *v1alpha1.AuditLogSpec) {
 	if spec == nil {
 		return

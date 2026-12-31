@@ -106,6 +106,69 @@ const (
 
 	// DefaultMonitoringTTL is the default retention time for monitoring data.
 	DefaultMonitoringTTL = "30d"
+
+	// DefaultCacheServerAvailabilityZone is the default availability zone for the cache server.
+	DefaultCacheServerAvailabilityZone = ""
+
+	// DefaultCacheServerWeight is the default routing weight for the cache server.
+	DefaultCacheServerWeight int32 = 1
+
+	// DefaultCacheServerHeartbeatInterval is the default heartbeat interval for the cache server.
+	DefaultCacheServerHeartbeatInterval = "5s"
+
+	// DefaultCacheServerCapacity is the default total capacity budget for the cache server.
+	DefaultCacheServerCapacity = "50GiB"
+
+	// DefaultCacheServerIndexCapacity is the default index capacity for the cache server.
+	DefaultCacheServerIndexCapacity = "20GiB"
+
+	// DefaultCacheServerMaxStaging is the default max staging capacity for the cache server.
+	DefaultCacheServerMaxStaging = "20GiB"
+
+	// DefaultCacheServerMaxObject is the default max object size for the cache server.
+	DefaultCacheServerMaxObject = "6GiB"
+
+	// DefaultCacheServerMaxConcurrentReaders is the default max concurrent readers for the cache server.
+	DefaultCacheServerMaxConcurrentReaders int32 = 64
+
+	// DefaultCacheServerMaxConcurrentWriters is the default max concurrent writers for the cache server.
+	DefaultCacheServerMaxConcurrentWriters int32 = 64
+
+	// DefaultCacheServerMaxConcurrentFills is the default max concurrent background fills for the cache server.
+	DefaultCacheServerMaxConcurrentFills int32 = 4
+
+	// DefaultCacheServerWriteIdleTimeout is the default write idle timeout for the cache server.
+	DefaultCacheServerWriteIdleTimeout = "30s"
+
+	// DefaultCacheServerReadIdleTimeout is the default read idle timeout for the cache server.
+	DefaultCacheServerReadIdleTimeout = "30s"
+
+	// DefaultRemoteCacheRefreshInterval is the default refresh interval for remote cache discovery.
+	DefaultRemoteCacheRefreshInterval = "5s"
+
+	// DefaultRemoteCacheMaxStaleness is the default max staleness for remote cache discovery.
+	DefaultRemoteCacheMaxStaleness = "60s"
+
+	// DefaultRemoteCacheNeighborhoodSize is the default neighborhood size for remote cache routing.
+	DefaultRemoteCacheNeighborhoodSize int32 = 3
+
+	// DefaultRemoteCacheBatchSize is the default batch size for remote cache reads.
+	DefaultRemoteCacheBatchSize int32 = 32
+
+	// DefaultRemoteCacheConnectTimeout is the default connect timeout for remote cache clients.
+	DefaultRemoteCacheConnectTimeout = "20ms"
+
+	// DefaultRemoteCacheRequestTimeout is the default request timeout for remote cache clients.
+	DefaultRemoteCacheRequestTimeout = "200ms"
+
+	// DefaultCacheServerFileStorageName is the default file storage name for the cache server.
+	DefaultCacheServerFileStorageName = "data"
+
+	// DefaultCacheServerFileStorageSize is the default file storage size for the cache server.
+	DefaultCacheServerFileStorageSize = "64Gi"
+
+	// DefaultCacheServerFileStorageMountPath is the default file storage mount path for the cache server.
+	DefaultCacheServerFileStorageMountPath = DefaultDataHome
 )
 
 // The following constants are the constant configuration for the GreptimeDBCluster and GreptimeDBStandalone.

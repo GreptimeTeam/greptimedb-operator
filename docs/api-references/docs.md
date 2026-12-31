@@ -74,6 +74,94 @@ _Appears in:_
 | `postgresql` _[PostgreSQLStorage](#postgresqlstorage)_ | PostgreSQLStorage is the specification for PostgreSQL storage for meta. |  |  |
 
 
+#### CacheServerLimitsSpec
+
+
+
+CacheServerLimitsSpec configures local disk capacity and concurrent I/O limits
+for the cache server.
+
+
+
+_Appears in:_
+- [CacheServerSpec](#cacheserverspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `capacity` _string_ | Capacity is the total cache directory budget, including published files,<br />evicted files still being read, and staging data. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `indexCapacity` _string_ | IndexCapacity is the upper bound of indexed cache file bytes. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `maxStaging` _string_ | MaxStaging is the shared staging limit for all in-progress writes. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `maxObject` _string_ | MaxObject is the maximum size of a single cached object. |  | Pattern: `^[0-9]+(\.[0-9]+)?([eE][+-]?[0-9]+)?(B\|K\|KB\|KiB\|M\|MB\|MiB\|G\|GB\|GiB\|T\|TB\|TiB\|P\|PB\|PiB)?$` <br /> |
+| `maxConcurrentReaders` _integer_ | MaxConcurrentReaders is the maximum number of concurrent reads. |  | Minimum: 1 <br /> |
+| `maxConcurrentWriters` _integer_ | MaxConcurrentWriters is the maximum number of concurrent writes. |  | Minimum: 1 <br /> |
+| `maxConcurrentFills` _integer_ | MaxConcurrentFills is the maximum number of concurrent background fills.<br />Fills also consume local write slots and staging space. |  | Minimum: 1 <br /> |
+| `writeIdleTimeout` _string_ | WriteIdleTimeout is the maximum wait time for the next write frame. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `readIdleTimeout` _string_ | ReadIdleTimeout is the maximum wait time for an object storage response<br />or the next data block during reads. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+
+
+#### CacheServerSpec
+
+
+
+CacheServerSpec is the specification for the enterprise cache server component.
+It is optional and disabled by default. When omitted, no cache server resources
+are created.
+
+
+
+_Appears in:_
+- [GreptimeDBClusterSpec](#greptimedbclusterspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `replicas` _integer_ | The number of replicas of the components. |  | Minimum: 0 <br /> |
+| `config` _string_ | The content of the configuration file of the component in TOML format. |  |  |
+| `template` _[PodTemplateSpec](#podtemplatespec)_ | Template defines the pod template for the component, if not specified, the pod template will use the default value. |  |  |
+| `logging` _[LoggingSpec](#loggingspec)_ | Logging defines the logging configuration for the component. |  |  |
+| `tracing` _[TracingSpec](#tracingspec)_ | Tracing defines the tracing configuration for the component. |  |  |
+| `rpcPort` _integer_ | RPCPort is the cache server gRPC port. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
+| `httpPort` _integer_ | HTTPPort is the cache server HTTP port for /health and /metrics. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
+| `availabilityZone` _string_ | AvailabilityZone is the cache availability zone. It is case-sensitive and<br />must not contain leading or trailing whitespace. |  |  |
+| `weight` _integer_ | Weight is the relative routing weight registered to metasrv. It must be a<br />positive integer. |  | Minimum: 1 <br /> |
+| `heartbeatInterval` _string_ | HeartbeatInterval controls the initial heartbeat interval to metasrv. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `limits` _[CacheServerLimitsSpec](#cacheserverlimitsspec)_ | Limits configures local disk capacity and concurrent I/O limits. |  |  |
+| `storage` _[CacheServerStorageSpec](#cacheserverstoragespec)_ | Storage configures the local cache directory PVC. |  |  |
+| `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration. |  |  |
+
+
+#### CacheServerStatus
+
+
+
+CacheServerStatus is the status of cache server node.
+
+
+
+_Appears in:_
+- [GreptimeDBClusterStatus](#greptimedbclusterstatus)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `replicas` _integer_ | Replicas is the number of replicas of the cache server. |  |  |
+| `readyReplicas` _integer_ | ReadyReplicas is the number of ready replicas of the cache server. |  |  |
+
+
+#### CacheServerStorageSpec
+
+
+
+CacheServerStorageSpec configures the local cache directory of the cache server.
+
+
+
+_Appears in:_
+- [CacheServerSpec](#cacheserverspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `fs` _[FileStorage](#filestorage)_ | FileStorage configures the cache server PVC. The mount path is also used as<br />storage.root. If useEmptyDir is true, no PVC is created and cache data is<br />lost on pod restart. |  |  |
+
+
 #### CacheStorage
 
 
@@ -100,6 +188,7 @@ ComponentSpec is the common specification for all components(`frontend`/`meta`/`
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
 - [FrontendSpec](#frontendspec)
@@ -251,6 +340,7 @@ _Appears in:_
 | `rollingUpdate` _[RollingUpdateStatefulSetStrategy](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatestatefulsetstrategy-v1-apps)_ | RollingUpdate is the StatefulSet rolling update configuration.<br />We always use the `RollingUpdate` strategy. |  |  |
 | `startNodeID` _integer_ | StartNodeID is the start node id of the datanode. |  |  |
 | `migrateRegionBeforeTermination` _[MigrateRegionBeforeTerminationSpec](#migrateregionbeforeterminationspec)_ | MigrateRegionBeforeTermination configures leader region migration off the<br />datanode before scale-down or rolling update. |  |  |
+| `remoteCache` _[RemoteCacheSpec](#remotecachespec)_ | RemoteCache configures the enterprise experimental_remote_cache plugin for<br />datanode instances. It is enabled by default when spec.cacheServer is<br />configured and enabled. |  |  |
 
 
 #### DatanodeStatus
@@ -320,6 +410,7 @@ FileStorage defines the file storage specification. It is used to generate the P
 
 
 _Appears in:_
+- [CacheServerStorageSpec](#cacheserverstoragespec)
 - [CacheStorage](#cachestorage)
 - [DatanodeStorageSpec](#datanodestoragespec)
 - [RaftEngineWAL](#raftenginewal)
@@ -411,6 +502,7 @@ _Appears in:_
 | `rollingUpdate` _[RollingUpdateDeployment](https://kubernetes.io/docs/reference/generated/kubernetes-api/v/#rollingupdatedeployment-v1-apps)_ | RollingUpdate is the rolling update configuration. We always use `RollingUpdate` strategy. |  |  |
 | `slowQuery` _[SlowQuery](#slowquery)_ | SlowQuery is the slow query configuration. |  |  |
 | `enableObjectStorage` _boolean_ | EnableObjectStorage indicates whether to inject object storage configurations into frontend instances.<br />If true, the object storage configurations from the cluster will be injected into the frontend config.<br />Default to false. |  |  |
+| `remoteCache` _[RemoteCacheSpec](#remotecachespec)_ | RemoteCache configures the enterprise experimental_remote_cache plugin for<br />frontend instances. It is disabled by default. |  |  |
 | `auditLog` _[AuditLogSpec](#auditlogspec)_ | AuditLog configures audit logging for the frontend<br />This configuration use for GreptimeDB Enterprise, please do not enable it in OSS versions. |  |  |
 
 
@@ -507,6 +599,7 @@ _Appears in:_
 | `datanode` _[DatanodeSpec](#datanodespec)_ | Datanode is the specification of datanode node. |  |  |
 | `datanodeGroups` _[DatanodeSpec](#datanodespec) array_ | DatanodeGroups is a group of datanode statefulsets. |  |  |
 | `flownode` _[FlownodeSpec](#flownodespec)_ | Flownode is the specification of flownode node. |  |  |
+| `cacheServer` _[CacheServerSpec](#cacheserverspec)_ | CacheServer is the specification of the enterprise cache server component.<br />It is optional and disabled by default; when omitted no cache server<br />resources are created. Configuring it requires spec.objectStorage. |  |  |
 | `frontendGroups` _[FrontendSpec](#frontendspec) array_ | FrontendGroups is groups of frontend node. |  |  |
 | `httpPort` _integer_ | HTTPPort is the HTTP port of the greptimedb cluster. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
 | `rpcPort` _integer_ | RPCPort is the RPC port of the greptimedb cluster. |  | Maximum: 65535 <br />Minimum: 0 <br /> |
@@ -755,6 +848,7 @@ LoggingSpec defines the logging configuration for the component.
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [ComponentSpec](#componentspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
@@ -1033,6 +1127,7 @@ PodTemplateSpec defines the template for a pod of cluster.
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [ComponentSpec](#componentspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)
@@ -1118,6 +1213,33 @@ _Appears in:_
 | Field | Description | Default | Validation |
 | --- | --- | --- | --- |
 | `fs` _[FileStorage](#filestorage)_ | FileStorage is the file storage configuration for the raft-engine WAL.<br />If the file storage is not specified, WAL will use DatanodeStorageSpec. |  |  |
+
+
+#### RemoteCacheSpec
+
+
+
+RemoteCacheSpec configures the enterprise experimental_remote_cache plugin
+used by datanode and frontend instances to access Cache Servers discovered
+through Metasrv.
+
+
+
+_Appears in:_
+- [DatanodeSpec](#datanodespec)
+- [FrontendSpec](#frontendspec)
+
+| Field | Description | Default | Validation |
+| --- | --- | --- | --- |
+| `enable` _boolean_ | Enable enables the remote cache client plugin. For datanode it defaults<br />to true when spec.cacheServer is configured and enabled; for frontend it<br />defaults to false. |  |  |
+| `availabilityZone` _string_ | AvailabilityZone selects Cache Servers in this exact availability zone.<br />It defaults to "" and must match spec.cacheServer.availabilityZone. |  |  |
+| `readThrough` _boolean_ | ReadThrough allows datanode query misses to fetch ranges through the<br />Cache Server and populate the cache asynchronously. It only takes effect<br />on datanodes in GreptimeDB Enterprise versions that support it. |  |  |
+| `refreshInterval` _string_ | RefreshInterval is how often the client refreshes the same-zone Cache<br />Server list from Metasrv. Defaults to 5s. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `maxStaleness` _string_ | MaxStaleness is the maximum time the old Cache Server list remains usable<br />when refresh fails. It must be greater than RefreshInterval. Defaults to 60s. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `neighborhoodSize` _integer_ | NeighborhoodSize is the maximum number of candidate Cache Servers<br />considered for each routing key. Defaults to 3. |  | Minimum: 1 <br /> |
+| `batchSize` _integer_ | BatchSize is the maximum number of slices in one GetItems request, in<br />the range 1 to 64. Defaults to 32. |  | Maximum: 64 <br />Minimum: 1 <br /> |
+| `connectTimeout` _string_ | ConnectTimeout is the timeout for establishing a connection to a Cache<br />Server. Defaults to 20ms. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
+| `requestTimeout` _string_ | RequestTimeout is the timeout for a unary RPC or each wait for stream<br />progress. Defaults to 200ms. |  | Pattern: `^([0-9]+(\.[0-9]+)?(ns\|us\|µs\|ms\|s\|m\|h))+$` <br /> |
 
 
 
@@ -1314,6 +1436,7 @@ TracingSpec defines the tracing configuration for the component.
 
 
 _Appears in:_
+- [CacheServerSpec](#cacheserverspec)
 - [ComponentSpec](#componentspec)
 - [DatanodeSpec](#datanodespec)
 - [FlownodeSpec](#flownodespec)

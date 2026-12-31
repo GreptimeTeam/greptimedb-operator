@@ -80,6 +80,7 @@ func Setup(mgr ctrl.Manager, o *options.Options) error {
 		deployers.NewDatanodeDeployer(mgr),
 		deployers.NewFrontendDeployer(mgr),
 		deployers.NewFlownodeDeployer(mgr),
+		deployers.NewCacheServerDeployer(mgr),
 	}
 
 	return reconciler.SetupWithManager(mgr)
@@ -90,6 +91,7 @@ func (r *Reconciler) SetupWithManager(mgr ctrl.Manager) error {
 	return ctrl.NewControllerManagedBy(mgr).
 		For(&v1alpha1.GreptimeDBCluster{}).
 		Owns(&corev1.Service{}).
+		Owns(&corev1.ConfigMap{}).
 		Owns(&appsv1.StatefulSet{}).
 		Owns(&appsv1.Deployment{}).
 		Owns(&v1alpha1.GreptimeDBStandalone{}).

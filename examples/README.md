@@ -1,6 +1,8 @@
 # Examples of Using the GreptimeDB Operator
 
-## Cluster
+## OSS Version
+
+### Cluster
 
 The following examples suppose that you have installed the etcd cluster in the `etcd` namespace with the service endpoint `etcd.etcd-cluster.svc.cluster.local:2379`.
 
@@ -28,7 +30,7 @@ The following examples suppose that you have installed the etcd cluster in the `
 - [Configure Tracing](./cluster/configure-tracing/cluster.yaml): Create a GreptimeDB cluster with custom tracing configuration.
 - [Enable IPv6](./cluster/enable-ipv6/cluster.yaml): Create a GreptimeDB cluster with IPv6 support enabled.
 
-## Standalone
+### Standalone
 
 - [Basic](./standalone/basic/standalone.yaml): Create a basic GreptimeDB standalone.
 - [S3](./standalone/s3/standalone.yaml): Create a GreptimeDB standalone with S3 storage.
@@ -38,3 +40,12 @@ The following examples suppose that you have installed the etcd cluster in the `
 - [Configure Tracing](./standalone/configure-tracing/standalone.yaml): Create a GreptimeDB standalone with custom tracing configuration.
 - [Prometheus Monitoring](./standalone/prometheus-monitor/standalone.yaml): Create a GreptimeDB standalone with Prometheus monitoring. Please ensure you have already installed prometheus-operator and created a Prometheus instance with the label `release=prometheus`.
 - [Enable IPv6](./standalone/enable-ipv6/standalone.yaml): Create a GreptimeDB standalone instance with IPv6 support enabled.
+
+## Enterprise Version
+
+> The following examples require a GreptimeDB Enterprise image (`greptime/greptimedb-enterprise` or your organization's enterprise image). Please replace the image with the one available in your environment.
+
+### Cluster
+
+- [Audit Logs](./cluster/audit-logs/cluster.yaml): Create a GreptimeDB cluster with frontend audit logging enabled.
+- [Cache Server](./cluster/cache-server/cluster.yaml): Create a GreptimeDB cluster with the enterprise cache server component. It requires object storage to be configured; datanode remote cache clients are enabled by default and frontend remote cache is opt-in via `remoteCache.enable`.

@@ -60,6 +60,8 @@ func NewFromRoleKind(kind v1alpha1.RoleKind) (Config, error) {
 		return &FrontendConfig{}, nil
 	case v1alpha1.FlownodeRoleKind:
 		return &FlownodeConfig{}, nil
+	case v1alpha1.CacheServerRoleKind:
+		return &CacheServerConfig{}, nil
 	case v1alpha1.StandaloneRoleKind:
 		return &StandaloneConfig{}, nil
 	default:
@@ -110,6 +112,97 @@ func FromStandalone(standalone *v1alpha1.GreptimeDBStandalone) ([]byte, error) {
 	return Marshal(cfg, standalone.Spec.ConfigMergeStrategy)
 }
 
+func mergePluginConfig(input *toml.Tree, field reflect.Value, strategy v1alpha1.ConfigMergeStrategy) error {
+	if field.Kind() != reflect.Slice || field.Type().Elem().Kind() != reflect.Map || field.Len() == 0 {
+		return nil
+	}
+
+	operatorPlugins := make([]*toml.Tree, 0, field.Len())
+	for i := 0; i < field.Len(); i++ {
+		plugin, ok := field.Index(i).Interface().(map[string]interface{})
+		if !ok {
+			continue
+		}
+		tree, err := toml.TreeFromMap(plugin)
+		if err != nil {
+			return err
+		}
+		operatorPlugins = append(operatorPlugins, tree)
+	}
+	if len(operatorPlugins) == 0 {
+		return nil
+	}
+
+	var existing []*toml.Tree
+	switch value := input.Get("plugins").(type) {
+	case []*toml.Tree:
+		existing = append(existing, value...)
+	case []interface{}:
+		for _, item := range value {
+			if tree, ok := item.(*toml.Tree); ok {
+				existing = append(existing, tree)
+			}
+		}
+	}
+
+	if len(existing) == 0 {
+		input.Set("plugins", operatorPlugins)
+		return nil
+	}
+
+	for _, operatorPlugin := range operatorPlugins {
+		matched := -1
+		for i, existingPlugin := range existing {
+			for _, key := range operatorPlugin.Keys() {
+				if existingPlugin.Has(key) {
+					matched = i
+					break
+				}
+			}
+			if matched >= 0 {
+				break
+			}
+		}
+
+		if matched == -1 {
+			existing = append(existing, operatorPlugin)
+			continue
+		}
+		mergePluginTree(existing[matched], operatorPlugin, strategy)
+	}
+
+	input.Set("plugins", existing)
+	return nil
+}
+
+// mergePluginTree merges operator-generated plugin fields into an existing
+// plugin table without discarding non-conflicting user or generated fields.
+// Under InjectedDataFirst, user-specified fields keep priority while missing
+// operator-generated fields are filled in; under OperatorFirst, operator fields
+// override matching user fields.
+func mergePluginTree(dst, src *toml.Tree, strategy v1alpha1.ConfigMergeStrategy) {
+	for _, key := range src.Keys() {
+		srcValue := src.Get(key)
+		if !dst.Has(key) {
+			dst.Set(key, srcValue)
+			continue
+		}
+		dstTree, dstIsTree := dst.Get(key).(*toml.Tree)
+		srcTree, srcIsTree := srcValue.(*toml.Tree)
+		if strategy == v1alpha1.ConfigMergeStrategyInjectedDataFirst {
+			if dstIsTree && srcIsTree {
+				mergePluginTree(dstTree, srcTree, strategy)
+			}
+			continue
+		}
+		if dstIsTree && srcIsTree {
+			mergePluginTree(dstTree, srcTree, strategy)
+			continue
+		}
+		dst.Set(key, srcValue)
+	}
+}
+
 // mergeConfig merges the input config data with the config struct.
 // The config struct have higher priority than the input config data.
 func mergeConfig(input *toml.Tree, config interface{}, strategy v1alpha1.ConfigMergeStrategy) (string, error) {
@@ -131,6 +224,13 @@ func mergeConfig(input *toml.Tree, config interface{}, strategy v1alpha1.ConfigM
 	for i := 0; i < valueOf.NumField(); i++ {
 		tag := typeOf.Field(i).Tag.Get(TOMLMappingFieldTag)
 		if tag == "" {
+			continue
+		}
+
+		if tag == "plugins" {
+			if err := mergePluginConfig(input, valueOf.Field(i), strategy); err != nil {
+				return "", err
+			}
 			continue
 		}
 
