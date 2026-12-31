@@ -12,6 +12,7 @@ spec:
     # Remote cache client is disabled on frontend by default; uncomment to enable it.
     # remoteCache:
     #   enable: true
+    #   availabilityZone: az-a
   meta:
     replicas: 1
     backendStorage:
@@ -23,6 +24,7 @@ spec:
     # Remote cache client is enabled by default when cacheServer is configured.
     remoteCache:
       enable: true
+      availabilityZone: az-a
       readThrough: false
       refreshInterval: 5s
       maxStaleness: 60s

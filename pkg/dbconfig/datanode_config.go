@@ -87,7 +87,7 @@ func (c *DatanodeConfig) ConfigureByCluster(cluster *v1alpha1.GreptimeDBCluster,
 		}
 	}
 
-	c.ConfigureRemoteCache(resolveRemoteCacheSpec(cluster, datanodeSpec.GetRemoteCache(), cacheServerEnabled(cluster)))
+	c.ConfigureRemoteCache(resolveRemoteCacheSpec(datanodeSpec.GetRemoteCache(), cacheServerEnabled(cluster)))
 
 	c.ConfigureLogging(datanodeSpec.GetLogging())
 	c.ConfigureTracing(datanodeSpec.GetTracing())
@@ -104,13 +104,6 @@ func cacheServerEnabled(cluster *v1alpha1.GreptimeDBCluster) bool {
 		return true
 	}
 	return *cacheServer.Replicas > 0
-}
-
-func cacheServerAvailabilityZone(cluster *v1alpha1.GreptimeDBCluster) string {
-	if cacheServer := cluster.GetCacheServer(); cacheServer != nil {
-		return cacheServer.AvailabilityZone
-	}
-	return ""
 }
 
 // ConfigureByStandalone is not need to implement in cluster mode.

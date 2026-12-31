@@ -74,7 +74,6 @@ func TestDatanodeRemoteCacheDefaultEnabledWithCacheServer(t *testing.T) {
 	}
 	checks := map[string]interface{}{
 		"enable":            true,
-		"availability_zone": "az-a",
 		"refresh_interval":  "5s",
 		"max_staleness":     "60s",
 		"neighborhood_size": int64(3),
@@ -89,6 +88,9 @@ func TestDatanodeRemoteCacheDefaultEnabledWithCacheServer(t *testing.T) {
 	}
 	if plugin.Has("read_through") {
 		t.Errorf("read_through should be omitted when not configured")
+	}
+	if plugin.Has("availability_zone") {
+		t.Errorf("availability_zone should be omitted when not configured in RemoteCacheSpec")
 	}
 }
 
@@ -245,6 +247,7 @@ func TestFrontendRemoteCacheCanBeEnabled(t *testing.T) {
 	cluster.Spec.Frontend = &v1alpha1.FrontendSpec{
 		RemoteCache: &v1alpha1.RemoteCacheSpec{
 			Enable:           ptr.To(true),
+			AvailabilityZone: "az-a",
 			RefreshInterval:  "2s",
 			MaxStaleness:     "30s",
 			NeighborhoodSize: ptr.To(int32(2)),

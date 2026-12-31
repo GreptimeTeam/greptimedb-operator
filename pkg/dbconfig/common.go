@@ -302,10 +302,9 @@ func (c *PluginConfig) ConfigureRemoteCache(spec *v1alpha1.RemoteCacheSpec) {
 	})
 }
 
-// resolveRemoteCacheSpec fills defaults into a copy of the configured
-// RemoteCacheSpec. AvailabilityZone defaults to the Cache Server's zone when
-// not set; enable defaults to defaultEnable.
-func resolveRemoteCacheSpec(cluster *v1alpha1.GreptimeDBCluster, spec *v1alpha1.RemoteCacheSpec, defaultEnable bool) *v1alpha1.RemoteCacheSpec {
+// resolveRemoteCacheSpec fills enable defaults into a copy of the configured
+// RemoteCacheSpec. All other fields are taken from RemoteCacheSpec as defined.
+func resolveRemoteCacheSpec(spec *v1alpha1.RemoteCacheSpec, defaultEnable bool) *v1alpha1.RemoteCacheSpec {
 	enable := defaultEnable
 	if spec != nil && spec.Enable != nil {
 		enable = *spec.Enable
@@ -320,9 +319,6 @@ func resolveRemoteCacheSpec(cluster *v1alpha1.GreptimeDBCluster, spec *v1alpha1.
 		spec = spec.DeepCopy()
 	}
 	spec.Enable = ptr.To(true)
-	if spec.AvailabilityZone == "" {
-		spec.AvailabilityZone = cacheServerAvailabilityZone(cluster)
-	}
 	return spec
 }
 
